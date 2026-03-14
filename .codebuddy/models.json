@@ -1,0 +1,37 @@
+{
+  "models": [
+    {
+      "id": "minimax/custom",
+      "name": "Minimax 自定义模型",
+      "vendor": "OpenAI",
+      "apiKey": "YOUR_MINIMAX_API_KEY",
+      "maxInputTokens": 128000,
+      "maxOutputTokens": 8192,
+      "url": "https://api.minimax.chat/v1/chat/completions",
+      "supportsToolCall": true,
+      "description": "从Minimax官网购买的自定义模型"
+    },
+    {
+      "id": "siliconflow/glm-4.6",
+      "name": "GLM-4.6 (硅基流动)",
+      "vendor": "OpenAI",
+      "apiKey": "YOUR_SILICONFLOW_API_KEY",
+      "maxInputTokens": 200000,
+      "maxOutputTokens": 8192,
+      "url": "https://api.siliconflow.cn/v1/chat/completions",
+      "supportsToolCall": true,
+      "description": "通过硅基流动集成的GLM-4.6模型"
+    },
+    {
+      "id": "dashscope/qwen",
+      "name": "通义千问 (阿里云百炼)",
+      "vendor": "OpenAI",
+      "apiKey": "YOUR_DASHSCOPE_API_KEY",
+      "maxInputTokens": 128000,
+      "maxOutputTokens": 8192,
+      "url": "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
+      "supportsToolCall": true,
+      "description": "阿里云百炼平台的通义千问模型"
+    }
+  ]
+}

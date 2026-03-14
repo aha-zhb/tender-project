@@ -1,0 +1,39 @@
+{
+  "project": {
+    "name": "招投标管理系统",
+    "description": "基于CodeBuddy自定义模型的招投标项目开发",
+    "version": "1.0.0"
+  },
+  "models": {
+    "default": "minimax/custom",
+    "codingPlan": {
+      "enabled": true,
+      "preferredModel": "minimax/custom",
+      "fallbackModel": "siliconflow/glm-4.6",
+      "maxTokens": 4000,
+      "temperature": 0.7
+    },
+    "codeGeneration": {
+      "enabled": true,
+      "preferredModel": "minimax/custom",
+      "maxTokens": 2000
+    },
+    "codeReview": {
+      "enabled": true,
+      "preferredModel": "siliconflow/glm-4.6"
+    }
+  },
+  "features": {
+    "autoSuggest": true,
+    "codeCompletion": true,
+    "chatAssistance": true,
+    "planGeneration": true,
+    "documentation": true
+  },
+  "preferences": {
+    "language": "zh-CN",
+    "theme": "auto",
+    "indentation": 2,
+    "lineEndings": "lf"
+  }
+}

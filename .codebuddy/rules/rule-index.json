@@ -1,0 +1,57 @@
+{
+  "rules": [
+    {
+      "name": "项目开发规范",
+      "description": "智标AI招投标系统开发规范与指导原则，涵盖根因分析、模块设计、代码质量、问题处理等",
+      "file": "project-development-rules.md",
+      "type": "always",
+      "tags": ["开发规范", "架构原则", "问题分析", "代码质量"]
+    },
+    {
+      "name": "根因分析模板",
+      "description": "问题分析与解决的标准化模板，要求先分析根因再采用通用解决方案",
+      "file": "project-development-rules.md#二问题分析与解决规范",
+      "type": "manual",
+      "tags": ["问题分析", "根因分析", "模板"]
+    },
+    {
+      "name": "API设计规范",
+      "description": "API层的开发规范，包括请求校验、错误处理、日志记录等",
+      "file": "project-development-rules.md#三模块设计规范",
+      "type": "manual",
+      "tags": ["API", "后端", "设计规范"]
+    },
+    {
+      "name": "LLM调用规范",
+      "description": "大语言模型调用的最佳实践，包括模型选择、Prompt设计、错误处理与降级策略",
+      "file": "project-development-rules.md#五llm调用规范",
+      "type": "manual",
+      "tags": ["LLM", "AI", "Prompt", "降级"]
+    },
+    {
+      "name": "前端开发规范",
+      "description": "前端开发规范，包括组件设计、状态管理、错误处理",
+      "file": "project-development-rules.md#三模块设计规范",
+      "type": "manual",
+      "tags": ["前端", "React", "状态管理"]
+    },
+    {
+      "name": "代码审查清单",
+      "description": "代码提交前必检清单，确保代码质量",
+      "file": "project-development-rules.md#九代码审查规范",
+      "type": "manual",
+      "tags": ["Code Review", "代码质量", "检查清单"]
+    }
+  ],
+  "project": {
+    "name": "智标AI招投标系统",
+    "version": "V2.0",
+    "framework": {
+      "frontend": "React 18 + TypeScript + Vite",
+      "backend": "FastAPI + SQLAlchemy + PostgreSQL",
+      "ai": "LangGraph + LangChain + DeepSeek/Qwen"
+    }
+  },
+  "version": "1.0",
+  "lastUpdated": "2026-03-11"
+}

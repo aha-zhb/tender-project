@@ -1,0 +1,6 @@
+# CodeBuddy自定义模型测试脚本依赖
+requests>=2.28.0
+python-dotenv>=1.0.0
+
+# 可选：用于更高级的API调用
+openai>=1.0.0
