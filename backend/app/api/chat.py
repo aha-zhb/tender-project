@@ -34,10 +34,12 @@ async def list_conversations(
     db: AsyncSession = Depends(get_db),
 ):
     """获取对话列表"""
+    project_id_str = str(project_id)
+
     # 验证项目归属
     result = await db.execute(
         select(Project).where(
-            Project.id == project_id,
+            Project.id == project_id_str,
             Project.user_id == current_user.id,
         )
     )
@@ -47,7 +49,7 @@ async def list_conversations(
     # 获取对话列表
     result = await db.execute(
         select(Conversation)
-        .where(Conversation.project_id == project_id)
+        .where(Conversation.project_id == project_id_str)
         .order_by(Conversation.updated_at.desc())
     )
     conversations = result.scalars().all()
@@ -66,11 +68,12 @@ async def send_message(
 ):
     """发送消息"""
     from app.constants import ChatRole
+    project_id_str = str(request.project_id)
 
     # 验证项目归属
     result = await db.execute(
         select(Project).where(
-            Project.id == request.project_id,
+            Project.id == project_id_str,
             Project.user_id == current_user.id,
         )
     )
@@ -81,8 +84,8 @@ async def send_message(
     if request.conversation_id:
         result = await db.execute(
             select(Conversation).where(
-                Conversation.id == request.conversation_id,
-                Conversation.project_id == request.project_id,
+                Conversation.id == str(request.conversation_id),
+                Conversation.project_id == project_id_str,
             )
         )
         conversation = result.scalar_one_or_none()
@@ -91,7 +94,7 @@ async def send_message(
     else:
         # 创建新对话
         conversation = Conversation(
-            project_id=request.project_id,
+            project_id=project_id_str,
             user_id=current_user.id,
             title=request.message[:50],
         )
@@ -137,11 +140,13 @@ async def get_messages(
 ):
     """获取对话消息"""
     from sqlalchemy import select
+    project_id_str = str(project_id)
+    conversation_id_str = str(conversation_id)
 
     # 验证项目归属
     result = await db.execute(
         select(Project).where(
-            Project.id == project_id,
+            Project.id == project_id_str,
             Project.user_id == current_user.id,
         )
     )
@@ -151,8 +156,8 @@ async def get_messages(
     # 验证对话归属
     result = await db.execute(
         select(Conversation).where(
-            Conversation.id == conversation_id,
-            Conversation.project_id == project_id,
+            Conversation.id == conversation_id_str,
+            Conversation.project_id == project_id_str,
         )
     )
     if not result.scalar_one_or_none():
@@ -161,7 +166,7 @@ async def get_messages(
     # 获取消息列表
     result = await db.execute(
         select(ChatMessage)
-        .where(ChatMessage.conversation_id == conversation_id)
+        .where(ChatMessage.conversation_id == conversation_id_str)
         .order_by(ChatMessage.created_at)
     )
     messages = result.scalars().all()

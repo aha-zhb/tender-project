@@ -1,6 +1,7 @@
 """
 智标AI招投标系统 - 上下文管理器
 """
+from __future__ import annotations
 
 from typing import Dict, List, Optional, Any
 from loguru import logger
@@ -224,3 +225,47 @@ class ContextManager:
             "chapter_abstracts_count": len(self._chapter_abstracts),
             "current_context": self._current_context.get_summary() if self._current_context else None,
         }
+
+    async def build_context(
+        self,
+        project_id: str,
+        tender_id: str,
+        chapter_type: str,
+        chapter_title: str = "",
+        project_info: Optional[Dict[str, Any]] = None,
+        scoring_criteria: Optional[List[Dict]] = None,
+        qualification: Optional[Dict[str, Any]] = None,
+        template_content: Optional[str] = None,
+        scoring_keywords: Optional[List[str]] = None,
+        skill_sop: Optional[str] = None,
+        forbidden: Optional[List[str]] = None,
+        output_format: Optional[Dict] = None,
+    ) -> str:
+        """
+        兼容接口：返回四区上下文拼接后的文本。
+        """
+        _ = project_id, tender_id  # 保留签名，便于后续扩展到持久化上下文
+        context = self.build_context_for_chapter(
+            project_info=project_info or {},
+            scoring_criteria=scoring_criteria or [],
+            qualification=qualification or {},
+            chapter_title=chapter_title or chapter_type,
+            chapter_type=chapter_type,
+            template_content=template_content,
+            scoring_keywords=scoring_keywords,
+            skill_sop=skill_sop,
+            forbidden=forbidden,
+            output_format=output_format,
+        )
+        return context.build_prompt()
+
+
+_context_manager: ContextManager | None = None
+
+
+def get_context_manager() -> ContextManager:
+    """获取全局上下文管理器单例"""
+    global _context_manager
+    if _context_manager is None:
+        _context_manager = ContextManager()
+    return _context_manager

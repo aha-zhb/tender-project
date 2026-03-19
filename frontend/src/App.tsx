@@ -1,4 +1,5 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
+import { useEffect } from 'react'
 import { useAuthStore } from './stores/authStore'
 import Layout from './components/Layout'
 import LoginPage from './pages/LoginPage'
@@ -13,6 +14,12 @@ function PrivateRoute({ children }: { children: React.ReactNode }) {
 }
 
 function App() {
+  const { fetchUser } = useAuthStore()
+
+  useEffect(() => {
+    void fetchUser()
+  }, [fetchUser])
+
   return (
     <BrowserRouter>
       <Routes>

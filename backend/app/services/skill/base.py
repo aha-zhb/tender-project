@@ -2,9 +2,11 @@
 Skill框架基础模块
 定义Skill的抽象基类和核心接口
 """
+from __future__ import annotations
+
 from abc import ABC, abstractmethod
 from enum import Enum
-from typing import Any, Callable
+from typing import Any, Callable, Optional
 from pydantic import BaseModel, Field
 from datetime import datetime
 import json
@@ -57,7 +59,7 @@ class SkillConfig(BaseModel):
     fill_method: FillMethod = Field(..., description="填充方式")
     timeout_seconds: int = Field(60, description="超时时间(秒)")
     enable_fallback: bool = Field(True, description="是否启用降级")
-    fallback_skill_id: str | None = Field(None, description="降级Skill ID")
+    fallback_skill_id: Optional[str] = Field(None, description="降级Skill ID")
     priority: int = Field(100, description="优先级(数字越小越高)")
     description: str = Field("", description="Skill描述")
 
@@ -66,15 +68,15 @@ class SkillContext(BaseModel):
     """Skill执行上下文"""
     project_id: str
     tender_id: str
-    bid_id: str | None = None
-    chapter_id: str | None = None
+    bid_id: Optional[str] = None
+    chapter_id: Optional[str] = None
     
     # 招标信息
     tender_info: dict = Field(default_factory=dict)
     
     # 模板信息
-    template_content: str | None = None
-    template_xml: str | None = None
+    template_content: Optional[str] = None
+    template_xml: Optional[str] = None
     
     # 上下文
     context: dict = Field(default_factory=dict)
@@ -91,17 +93,17 @@ class SkillResult(BaseModel):
     status: SkillStatus
     
     # 输出内容
-    content: str | None = None
-    xml_content: str | None = None  # DOCX XML片段
+    content: Optional[str] = None
+    xml_content: Optional[str] = None  # DOCX XML片段
     
     # 执行信息
     tokens_used: int = 0
     duration_seconds: float = 0
-    error_message: str | None = None
+    error_message: Optional[str] = None
     
     # 降级信息
     is_fallback: bool = False
-    fallback_reason: str | None = None
+    fallback_reason: Optional[str] = None
     
     # 元数据
     metadata: dict = Field(default_factory=dict)

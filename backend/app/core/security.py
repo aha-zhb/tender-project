@@ -13,8 +13,12 @@ from app.config import get_settings
 
 settings = get_settings()
 
-# 密码哈希上下文 - 使用scrypt避免bcrypt兼容性问题
-pwd_context = CryptContext(schemes=["scrypt"], deprecated="auto")
+# 密码哈希上下文
+# 开发环境优先使用 pbkdf2_sha256，仍兼容已有的 scrypt 密码哈希。
+pwd_context = CryptContext(
+    schemes=["pbkdf2_sha256", "scrypt"],
+    deprecated="auto",
+)
 
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:

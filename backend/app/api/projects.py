@@ -88,10 +88,11 @@ async def get_project(
     db: AsyncSession = Depends(get_db),
 ):
     """获取项目详情"""
+    project_id_str = str(project_id)
 
     result = await db.execute(
         select(Project).where(
-            Project.id == project_id,
+            Project.id == project_id_str,
             Project.user_id == current_user.id,
         )
     )
@@ -102,18 +103,18 @@ async def get_project(
 
     # 获取关联数据数量
     doc_count_result = await db.execute(
-        select(func.count()).select_from(Document).where(Document.project_id == project_id)
+        select(func.count()).select_from(Document).where(Document.project_id == project_id_str)
     )
     documents_count = doc_count_result.scalar()
 
     bid_count_result = await db.execute(
-        select(func.count()).select_from(BidVersion).where(BidVersion.project_id == project_id)
+        select(func.count()).select_from(BidVersion).where(BidVersion.project_id == project_id_str)
     )
     bid_versions_count = bid_count_result.scalar()
 
     # 获取分析状态
     analysis_result = await db.execute(
-        select(TenderAnalysis).where(TenderAnalysis.project_id == project_id)
+        select(TenderAnalysis).where(TenderAnalysis.project_id == project_id_str)
     )
     analysis = analysis_result.scalar_one_or_none()
 
@@ -145,10 +146,11 @@ async def update_project(
     db: AsyncSession = Depends(get_db),
 ):
     """更新项目"""
+    project_id_str = str(project_id)
 
     result = await db.execute(
         select(Project).where(
-            Project.id == project_id,
+            Project.id == project_id_str,
             Project.user_id == current_user.id,
         )
     )
@@ -175,10 +177,11 @@ async def delete_project(
     db: AsyncSession = Depends(get_db),
 ):
     """删除项目"""
+    project_id_str = str(project_id)
 
     result = await db.execute(
         select(Project).where(
-            Project.id == project_id,
+            Project.id == project_id_str,
             Project.user_id == current_user.id,
         )
     )

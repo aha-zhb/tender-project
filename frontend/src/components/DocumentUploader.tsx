@@ -4,7 +4,7 @@
  */
 import React, { useCallback, useState } from 'react';
 import { Upload, FileText, X, CheckCircle, AlertCircle } from 'lucide-react';
-import { api } from '../lib/api';
+import { apiCompat as api } from '../lib/api';
 
 interface UploadFile {
   id: string;

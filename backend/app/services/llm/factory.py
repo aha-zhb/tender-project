@@ -43,7 +43,11 @@ class LLMProviderFactory:
         """
         # 默认使用DeepSeek
         if not provider_name:
-            provider_name = cls._default_provider or "deepseek"
+            provider_name = cls._default_provider or settings.llm_provider or "deepseek"
+
+        # 兼容别名
+        if provider_name == "dashscope":
+            provider_name = "qwen"
 
         # 如果未注册，默认使用deepseek
         if provider_name not in cls._providers:
@@ -53,14 +57,30 @@ class LLMProviderFactory:
         provider_class = cls._providers[provider_name]
 
         # 传递配置
-        config = kwargs or {
-            "api_key": settings.deepseek_api_key,
-            "base_url": settings.deepseek_base_url,
-            "model": settings.deepseek_model,
-            "max_tokens": settings.deepseek_max_tokens,
-            "temperature": settings.deepseek_temperature,
-            "timeout": settings.llm_request_timeout,
-        }
+        if kwargs:
+            config = kwargs
+        elif provider_name == "qwen":
+            config = {
+                "api_key": settings.dashscope_api_key,
+                "base_url": settings.dashscope_base_url,
+                "model": settings.dashscope_model,
+                "max_tokens": settings.deepseek_max_tokens,
+                "temperature": settings.deepseek_temperature,
+                "timeout": settings.llm_request_timeout,
+            }
+        elif provider_name == "mock":
+            config = {
+                "timeout": settings.llm_request_timeout,
+            }
+        else:
+            config = {
+                "api_key": settings.deepseek_api_key,
+                "base_url": settings.deepseek_base_url,
+                "model": settings.deepseek_model,
+                "max_tokens": settings.deepseek_max_tokens,
+                "temperature": settings.deepseek_temperature,
+                "timeout": settings.llm_request_timeout,
+            }
 
         return provider_class(**config)
 
@@ -73,10 +93,11 @@ class LLMProviderFactory:
 # 注册Providers
 LLMProviderFactory.register("deepseek", DeepSeekProvider)
 LLMProviderFactory.register("qwen", QwenProvider)
+LLMProviderFactory.register("dashscope", QwenProvider)
 LLMProviderFactory.register("mock", MockProvider)
 
 # 默认Provider
-LLMProviderFactory.set_default("deepseek")
+LLMProviderFactory.set_default(settings.llm_provider or "deepseek")
 
 
 def get_llm_provider(

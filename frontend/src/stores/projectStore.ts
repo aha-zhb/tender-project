@@ -32,7 +32,7 @@ interface ProjectState {
   setCurrentProject: (project: Project | null) => void
 }
 
-export const useProjectStore = create<ProjectState>((set, get) => ({
+export const useProjectStore = create<ProjectState>((set) => ({
   projects: [],
   currentProject: null,
   total: 0,
@@ -63,6 +63,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       set({ currentProject: response.data, isLoading: false })
     } catch (error: any) {
       set({ 
+        currentProject: null,
         error: error.response?.data?.detail || '获取项目详情失败', 
         isLoading: false 
       })

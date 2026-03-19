@@ -4,7 +4,7 @@
  */
 import React, { useState, useRef, useEffect } from 'react';
 import { Send, Bot, User, Loader2, Copy, RefreshCw } from 'lucide-react';
-import { api } from '../lib/api';
+import { apiCompat as api } from '../lib/api';
 
 interface Message {
   id: string;

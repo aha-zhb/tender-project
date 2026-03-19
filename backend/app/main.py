@@ -9,6 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.config import get_settings
 from app.database import init_db, close_db
 from app.exceptions import register_exception_handlers
+from app.services.skill.implementations import register_all_skills
 
 
 def create_app() -> FastAPI:
@@ -21,6 +22,7 @@ def create_app() -> FastAPI:
         """应用生命周期管理"""
         # 启动时
         await init_db()
+        register_all_skills()
         yield
         # 关闭时
         await close_db()
@@ -78,14 +80,30 @@ AI驱动的投标书智能生成系统
     # API路由
     api_prefix = "/api"
     app.include_router(auth.router, prefix=f"{api_prefix}/auth", tags=["认证"])
-    app.include_router(projects.router, prefix=api_prefix, tags=["项目"])
-    app.include_router(documents.router, prefix=api_prefix, tags=["文档"])
-    app.include_router(materials.router, prefix=api_prefix, tags=["材料"])
-    app.include_router(bids.router, prefix=api_prefix, tags=["投标书"])
-    app.include_router(chat.router, prefix=api_prefix, tags=["对话"])
-    app.include_router(quality.router, prefix=api_prefix, tags=["质量检查"])
-    app.include_router(knowledge.router, prefix=api_prefix, tags=["知识库"])
-    app.include_router(templates.router, prefix=api_prefix, tags=["模板"])
+    app.include_router(projects.router, prefix=f"{api_prefix}/projects", tags=["项目"])
+    app.include_router(
+        documents.router,
+        prefix=f"{api_prefix}/projects/{{project_id}}/documents",
+        tags=["文档"],
+    )
+    app.include_router(
+        materials.router,
+        prefix=f"{api_prefix}/projects/{{project_id}}/materials",
+        tags=["材料"],
+    )
+    app.include_router(
+        bids.router,
+        prefix=f"{api_prefix}/projects/{{project_id}}/bids",
+        tags=["投标书"],
+    )
+    app.include_router(chat.router, prefix=f"{api_prefix}/chat", tags=["对话"])
+    app.include_router(
+        quality.router,
+        prefix=f"{api_prefix}/quality",
+        tags=["质量检查"],
+    )
+    app.include_router(knowledge.router, prefix=f"{api_prefix}/knowledge", tags=["知识库"])
+    app.include_router(templates.router, prefix=f"{api_prefix}/templates", tags=["模板"])
 
     # WebSocket路由
     app.include_router(websocket.router, prefix="/ws", tags=["WebSocket"])

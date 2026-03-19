@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { useProjectStore, Project } from '@/stores/projectStore'
+import { useProjectStore } from '@/stores/projectStore'
 import { Plus, FileText, Clock, ArrowRight } from 'lucide-react'
 
 export default function HomePage() {
-  const { projects, total, isLoading, fetchProjects } = useProjectStore()
+  const { projects, total, isLoading, error, fetchProjects } = useProjectStore()
   const [showCreateModal, setShowCreateModal] = useState(false)
   const [newProjectName, setNewProjectName] = useState('')
+  const [createError, setCreateError] = useState('')
+  const [isCreating, setIsCreating] = useState(false)
   const { createProject } = useProjectStore()
   const navigate = useNavigate()
 
@@ -17,14 +19,18 @@ export default function HomePage() {
   const handleCreateProject = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!newProjectName.trim()) return
-    
+    setCreateError('')
+    setIsCreating(true)
+
     try {
       const project = await createProject(newProjectName)
       setShowCreateModal(false)
       setNewProjectName('')
       navigate(`/project/${project.id}`)
-    } catch (error) {
-      // 错误已处理
+    } catch (err: any) {
+      setCreateError(err?.response?.data?.message || err?.response?.data?.detail || '创建失败，请稍后重试')
+    } finally {
+      setIsCreating(false)
     }
   }
 
@@ -62,6 +68,11 @@ export default function HomePage() {
           新建项目
         </button>
       </div>
+      {error && (
+        <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-700">
+          {error}
+        </div>
+      )}
 
       {isLoading ? (
         <div className="text-center py-12">
@@ -133,19 +144,26 @@ export default function HomePage() {
                   autoFocus
                 />
               </div>
+              {createError && (
+                <div className="mb-3 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+                  {createError}
+                </div>
+              )}
               <div className="flex gap-3 justify-end">
                 <button
                   type="button"
                   onClick={() => setShowCreateModal(false)}
-                  className="px-4 py-2 text-gray-700 hover:bg-gray-100 rounded-lg"
+                  disabled={isCreating}
+                  className="px-4 py-2 text-gray-700 hover:bg-gray-100 rounded-lg disabled:opacity-50"
                 >
                   取消
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 bg-primary text-white rounded-lg hover:bg-primary/90"
+                  disabled={isCreating}
+                  className="px-4 py-2 bg-primary text-white rounded-lg hover:bg-primary/90 disabled:opacity-50"
                 >
-                  创建
+                  {isCreating ? '创建中...' : '创建'}
                 </button>
               </div>
             </form>

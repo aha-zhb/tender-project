@@ -5,6 +5,8 @@
 
 from functools import lru_cache
 from typing import List, Optional
+from pathlib import Path
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -25,7 +27,8 @@ class Settings(BaseSettings):
 
     # ==================== 数据库配置 ====================
     # 开发环境使用SQLite，生产环境使用PostgreSQL
-    database_url: str = "sqlite+aiosqlite:///./tender_ai.db"
+    _backend_dir: Path = Path(__file__).resolve().parents[1]
+    database_url: str = f"sqlite+aiosqlite:///{(_backend_dir / 'tender_ai.db').as_posix()}"
     database_pool_size: int = 20
     database_max_overflow: int = 10
 
@@ -44,9 +47,10 @@ class Settings(BaseSettings):
     dashscope_api_key: Optional[str] = None
     dashscope_base_url: str = "https://dashscope.aliyuncs.com/compatible-mode/v1"
     dashscope_model: str = "qwen-plus"
+    llm_provider: str = "qwen"
 
     # ==================== 文件存储 ====================
-    storage_path: str = "./storage"
+    storage_path: str = str(_backend_dir / "storage")
     max_file_size: int = 50 * 1024 * 1024  # 50MB
 
     # ==================== JWT配置 ====================
@@ -65,6 +69,25 @@ class Settings(BaseSettings):
     # ==================== LLM超时配置 ====================
     llm_request_timeout: int = 300  # 5分钟
     llm_max_retries: int = 2
+
+    # ==================== 投标书生成配置 ====================
+    bid_parallel_enabled: bool = False
+    bid_parallel_workers: int = 3
+    bid_checkpoint_enabled: bool = True
+    bid_chapter_timeout_cap_seconds: int = 45
+    bid_generation_timeout_seconds: int = 240
+
+    @field_validator("debug", mode="before")
+    @classmethod
+    def parse_debug_value(cls, v):
+        if isinstance(v, bool):
+            return v
+        text = str(v).strip().lower()
+        if text in {"1", "true", "yes", "on", "dev", "debug"}:
+            return True
+        if text in {"0", "false", "no", "off", "prod", "release", "production"}:
+            return False
+        return True
 
     @property
     def is_production(self) -> bool:

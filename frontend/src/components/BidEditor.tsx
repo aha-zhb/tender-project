@@ -1,12 +1,11 @@
 /**
  * 投标书编辑器组件
- * 章节预览、编辑、导出功能, { useState, useEffect }
+ * 章节预览、编辑、导出功能
  */
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { 
   FileText, 
   Download, 
-  Eye, 
   Edit3, 
   Save, 
   Check,
@@ -15,7 +14,7 @@ import {
   RefreshCw,
   AlertTriangle
 } from 'lucide-react';
-import { api } from '../lib/api';
+import { apiCompat as api } from '../lib/api';
 
 interface Chapter {
   id: string;
@@ -69,7 +68,7 @@ export const BidEditor: React.FC<BidEditorProps> = ({
   };
 
   const toggleExpand = (chapterId: string) => {
-    setExpandedChapters(prev => {
+    setExpandedChapters((prev: Set<string>) => {
       const next = new Set(prev);
       if (next.has(chapterId)) {
         next.delete(chapterId);
@@ -90,14 +89,14 @@ export const BidEditor: React.FC<BidEditorProps> = ({
         content: editContent,
       });
 
-      setChapters(prev =>
-        prev.map(c =>
+      setChapters((prev: Chapter[]) =>
+        prev.map((c: Chapter) =>
           c.id === selectedChapter.id
             ? { ...c, content: editContent }
             : c
         )
       );
-      setSelectedChapter(prev => prev ? { ...prev, content: editContent } : null);
+      setSelectedChapter((prev: Chapter | null) => prev ? { ...prev, content: editContent } : null);
       setIsEditing(false);
     } catch (error) {
       console.error('保存失败:', error);
@@ -106,8 +105,8 @@ export const BidEditor: React.FC<BidEditorProps> = ({
 
   const handleRegenerate = async (chapter: Chapter) => {
     try {
-      setChapters(prev =>
-        prev.map(c =>
+      setChapters((prev: Chapter[]) =>
+        prev.map((c: Chapter) =>
           c.id === chapter.id ? { ...c, status: 'generating' } : c
         )
       );
@@ -124,8 +123,8 @@ export const BidEditor: React.FC<BidEditorProps> = ({
         if (updated?.status === 'generating') {
           setTimeout(pollStatus, 2000);
         } else if (updated) {
-          setChapters(prev =>
-            prev.map(c => c.id === chapter.id ? updated : c)
+          setChapters((prev: Chapter[]) =>
+            prev.map((c: Chapter) => c.id === chapter.id ? updated : c)
           );
         }
       };
@@ -179,7 +178,7 @@ export const BidEditor: React.FC<BidEditorProps> = ({
   };
 
   // 按类型分组章节
-  const groupedChapters = chapters.reduce((acc, chapter) => {
+  const groupedChapters = chapters.reduce((acc: Record<string, Chapter[]>, chapter: Chapter) => {
     const type = chapter.type || 'other';
     if (!acc[type]) acc[type] = [];
     acc[type].push(chapter);
@@ -209,7 +208,7 @@ export const BidEditor: React.FC<BidEditorProps> = ({
           {isLoading ? (
             <div className="p-4 text-center text-gray-500">加载中...</div>
           ) : (
-            Object.entries(groupedChapters).map(([type, items]) => (
+            Object.entries(groupedChapters).map(([type, items]: [string, Chapter[]]) => (
               <div key={type} className="border-b">
                 <button
                   onClick={() => toggleExpand(type)}
@@ -226,7 +225,7 @@ export const BidEditor: React.FC<BidEditorProps> = ({
                 </button>
                 {expandedChapters.has(type) && (
                   <div className="bg-white">
-                    {items.map(chapter => (
+                    {items.map((chapter: Chapter) => (
                       <button
                         key={chapter.id}
                         onClick={() => handleChapterClick(chapter)}
@@ -359,7 +358,7 @@ export const BidEditor: React.FC<BidEditorProps> = ({
                 />
               ) : selectedChapter.content ? (
                 <div className="prose max-w-none">
-                  {selectedChapter.content.split('\n').map((line, i) => (
+                  {selectedChapter.content.split('\n').map((line: string, i: number) => (
                     <p key={i} className="mb-2">
                       {line || <br />}
                     </p>

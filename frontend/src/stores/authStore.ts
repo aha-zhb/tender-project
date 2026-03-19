@@ -20,6 +20,18 @@ interface AuthState {
   fetchUser: () => Promise<void>
 }
 
+const resolveAuthErrorMessage = (error: any, fallback: string) => {
+  const status = error?.response?.status
+  const data = error?.response?.data
+  const message = data?.message || data?.detail
+  if (message) return message
+  if (!error?.response) return '服务暂不可用，请确认后端已启动'
+  if (status === 409) return '该邮箱已被注册'
+  if (status === 401) return '邮箱或密码错误'
+  if (status === 403) return '当前账号不可用，请联系管理员'
+  return fallback
+}
+
 export const useAuthStore = create<AuthState>()(
   persist(
     (set, get) => ({
@@ -44,7 +56,7 @@ export const useAuthStore = create<AuthState>()(
           set({ user, isAuthenticated: true, isLoading: false })
         } catch (error: any) {
           set({ 
-            error: error.response?.data?.detail || '登录失败', 
+            error: resolveAuthErrorMessage(error, '登录失败'),
             isLoading: false 
           })
           throw error
@@ -58,7 +70,7 @@ export const useAuthStore = create<AuthState>()(
           // 注册成功后自动登录
           await get().login(email, password)
         } catch (error: any) {
-          const msg = error.response?.data?.message || error.response?.data?.detail || '注册失败'
+          const msg = resolveAuthErrorMessage(error, '注册失败')
           set({ 
             error: msg, 
             isLoading: false 

@@ -77,5 +77,5 @@ class DocumentParseResponse(BaseModel):
 
 class DocumentListResponse(BaseModel):
     """文档列表响应"""
-    documents: list[DocumentResponse]
+    items: list[DocumentResponse]
     total: int

@@ -2,6 +2,8 @@
 Skill执行引擎
 负责Skill的调度、超时控制、降级处理
 """
+from __future__ import annotations
+
 import asyncio
 import logging
 from datetime import datetime
@@ -96,6 +98,7 @@ class SkillExecutor:
         mapping = {
             "cover": "skill_00_cover_toc",
             "toc": "skill_00_cover_toc",
+            "directory": "skill_00_cover_toc",
             "declaration": "skill_02_declaration",
             "letter": "skill_02_declaration",
             "authorization": "skill_02_declaration",
@@ -106,6 +109,10 @@ class SkillExecutor:
             "technical": "skill_05_technical",
             "construction": "skill_05_technical",
             "organization": "skill_05_technical",
+            "service": "skill_06_service",
+            "material": "skill_07_material",
+            "other": "skill_05_technical",
+            "unknown": "skill_05_technical",
         }
         return mapping.get(chapter_type, "skill_05_technical")
     

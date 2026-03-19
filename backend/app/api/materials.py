@@ -30,11 +30,12 @@ async def list_materials(
 ):
     """获取材料清单列表"""
     from sqlalchemy import select
+    project_id_str = str(project_id)
 
     # 验证项目归属
     result = await db.execute(
         select(Project).where(
-            Project.id == project_id,
+            Project.id == project_id_str,
             Project.user_id == current_user.id,
         )
     )
@@ -44,7 +45,7 @@ async def list_materials(
     # 获取材料列表
     result = await db.execute(
         select(MaterialChecklist)
-        .where(MaterialChecklist.project_id == project_id)
+        .where(MaterialChecklist.project_id == project_id_str)
         .order_by(MaterialChecklist.sort_order)
     )
     materials = result.scalars().all()
@@ -65,11 +66,13 @@ async def upload_material_file(
 ):
     """上传材料文件"""
     from sqlalchemy import select
+    project_id_str = str(project_id)
+    material_id_str = str(material_id)
 
     # 验证项目归属
     result = await db.execute(
         select(Project).where(
-            Project.id == project_id,
+            Project.id == project_id_str,
             Project.user_id == current_user.id,
         )
     )
@@ -79,8 +82,8 @@ async def upload_material_file(
     # 获取材料
     result = await db.execute(
         select(MaterialChecklist).where(
-            MaterialChecklist.id == material_id,
-            MaterialChecklist.project_id == project_id,
+            MaterialChecklist.id == material_id_str,
+            MaterialChecklist.project_id == project_id_str,
         )
     )
     material = result.scalar_one_or_none()
@@ -106,11 +109,13 @@ async def update_material_status(
     """更新材料状态"""
     from sqlalchemy import select
     from app.constants import MaterialStatus
+    project_id_str = str(project_id)
+    material_id_str = str(material_id)
 
     # 验证项目归属
     result = await db.execute(
         select(Project).where(
-            Project.id == project_id,
+            Project.id == project_id_str,
             Project.user_id == current_user.id,
         )
     )
@@ -120,8 +125,8 @@ async def update_material_status(
     # 获取材料
     result = await db.execute(
         select(MaterialChecklist).where(
-            MaterialChecklist.id == material_id,
-            MaterialChecklist.project_id == project_id,
+            MaterialChecklist.id == material_id_str,
+            MaterialChecklist.project_id == project_id_str,
         )
     )
     material = result.scalar_one_or_none()
