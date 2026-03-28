@@ -1,0 +1,18 @@
+{
+  "skill_id": "skill_08_other",
+  "name": "其他类填充",
+  "description": "作为兜底技能处理无法直接归类的章节。",
+  "chapter_types": ["other", "unknown"],
+  "trigger_keywords": ["其他", "补充说明", "管理制度", "专项承诺", "附加条款"],
+  "title_patterns": ["其他", "补充说明", "管理制度", "专项承诺", "附加条款"],
+  "recommended_genes": [],
+  "recommended_capsules": [],
+  "semantic_tags": ["fallback"],
+  "skill_type": "TECHNICAL",
+  "fill_method": "GENERATE",
+  "timeout_seconds": 90,
+  "priority": 99,
+  "enable_fallback": false,
+  "runtime_mode": "chapter_generate",
+  "output_mode": "text"
+}

@@ -1,0 +1,18 @@
+{
+  "skill_id": "skill_02_declaration",
+  "name": "声明类填充",
+  "description": "严格继承声明类模板，只替换可替换占位符。",
+  "chapter_types": ["declaration", "letter", "authorization"],
+  "trigger_keywords": ["投标函", "授权委托书", "授权书", "投标保证金", "保函", "资格声明", "服务声明"],
+  "title_patterns": ["投标函", "授权委托书", "授权书", "承诺函", "声明", "保证金", "保函", "法定代表人身份证明"],
+  "recommended_genes": ["GENE_模板严格继承"],
+  "recommended_capsules": [],
+  "semantic_tags": ["declaration", "template"],
+  "skill_type": "DECLARATION",
+  "fill_method": "TEMPLATE_ENFORCER",
+  "timeout_seconds": 60,
+  "priority": 20,
+  "enable_fallback": false,
+  "runtime_mode": "chapter_generate",
+  "output_mode": "text"
+}

@@ -1,0 +1,19 @@
+{
+  "skill_id": "skill_03_table",
+  "name": "表格类填充",
+  "description": "在不破坏表格结构的前提下完成结构化填充。",
+  "chapter_types": ["table", "price", "deviation"],
+  "trigger_keywords": ["报价表", "偏离表", "业绩表", "人员表", "财务表", "资格表"],
+  "title_patterns": ["报价表", "偏离表", "一览表", "明细表", "业绩表", "人员表", "财务表", "资格表", "基本情况表", "项目管理机构表"],
+  "recommended_genes": ["GENE_模板严格继承", "GENE_表格结构保真"],
+  "recommended_capsules": ["CAPSULE_表格模板继承"],
+  "semantic_tags": ["table", "structure"],
+  "skill_type": "TABLE",
+  "fill_method": "TEMPLATE_STRUCTURE",
+  "timeout_seconds": 90,
+  "priority": 30,
+  "enable_fallback": true,
+  "fallback_skill_id": "skill_05_technical",
+  "runtime_mode": "chapter_generate",
+  "output_mode": "text"
+}

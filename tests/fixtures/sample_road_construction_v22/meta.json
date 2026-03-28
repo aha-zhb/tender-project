@@ -1,0 +1,10 @@
+{
+  "sample_id": "sample_road_construction_v22",
+  "project_name": "v22",
+  "industry": "construction",
+  "document_name": "招标文件正文.pdf",
+  "source_project_id": "678ffc88-a1df-4514-a162-507fa9173f05",
+  "source_analysis_id": "273a28cf-7c5d-4674-9c72-df60a12923ad",
+  "source_file_path": "backend/storage/188a3956-e51e-415d-bbe7-f31e025e1473/678ffc88-a1df-4514-a162-507fa9173f05/067b1267-6af1-492c-a852-16e09ca2dba5.pdf",
+  "notes": "工程类真实招标书样本，用于解析、目录与模板阶段回归。"
+}

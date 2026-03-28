@@ -2,9 +2,11 @@
 智标AI招投标系统 - 投标书路由
 """
 
+from __future__ import annotations
+
 import asyncio
 import re
-from typing import Optional, Union
+from typing import Any, Optional, Union
 from uuid import UUID
 from pathlib import Path
 from datetime import datetime, timezone
@@ -32,13 +34,29 @@ from app.schemas.bid import (
 )
 from app.services.context.manager import ContextManager
 from app.services.llm.factory import get_llm_provider
+from app.services.ralph import (
+    RalphLoopPolicy,
+    StageLoopRunner,
+    verify_fill_completion,
+    verify_format_completion,
+    verify_quality_completion,
+)
 from app.services.skill.base import SkillContext
+from app.services.skill.assets import build_strategy_guidance, recommend_assets_for_chapter
 from app.services.skill.executor import get_executor
 from app.services.skill.loader import SkillRuleLoader
+from app.services.workflow import (
+    WorkflowStage,
+    evaluate_fill_stage,
+    evaluate_format_stage,
+    evaluate_quality_stage,
+)
 
 router = APIRouter()
 CORE_RULES_DIR = Path(__file__).resolve().parents[3] / "skills" / "核心规则"
 settings = get_settings()
+PLACEHOLDER_PATTERN = re.compile(r"(\[待补充\]|\[待填\]|待补充|待填写|__+|＿+|□+)")
+SKILL_RULE_LOADER = SkillRuleLoader()
 
 
 def _load_core_rules() -> str:
@@ -54,20 +72,11 @@ def _load_core_rules() -> str:
 
 
 def _infer_chapter_type_from_title(title: str) -> str:
-    text = (title or "").strip()
-    if any(k in text for k in ("投标函", "声明", "授权", "承诺函", "保证金")):
-        return "declaration"
-    if any(k in text for k in ("表", "一览", "偏离", "报价")):
-        return "table"
-    if any(k in text for k in ("响应", "应答", "对照")):
-        return "response"
-    if any(k in text for k in ("售后", "服务", "运维", "培训")):
-        return "service"
-    if any(k in text for k in ("材料", "资质", "证明", "附件", "证书")):
-        return "material"
-    if any(k in text for k in ("目录", "封面")):
-        return "directory"
-    return "technical"
+    return SKILL_RULE_LOADER.infer_chapter_type_from_title(
+        title,
+        default="technical",
+        runtime_modes=["chapter_generate", "cover_toc_generate"],
+    )
 
 
 def _default_chapters(analysis: Optional[TenderAnalysis], project: Project) -> list[dict]:
@@ -163,6 +172,301 @@ def _pick_template_for_chapter(chapter_ref: Union[dict, str], analysis: Optional
     return None
 
 
+def _with_bid_artifact_meta(
+    payload: dict[str, Any],
+    *,
+    source: str,
+    fallback_used: bool = False,
+    fallback_reason: str | None = None,
+) -> dict[str, Any]:
+    enriched = dict(payload or {})
+    meta = dict(enriched.get("meta") or {})
+    meta.setdefault("source", source)
+    meta["fallback_used"] = bool(fallback_used)
+    if fallback_reason:
+        meta["fallback_reason"] = fallback_reason
+    enriched["meta"] = meta
+    return enriched
+
+
+def _chapter_has_pending_markers(chapter: dict[str, Any]) -> bool:
+    content = str(chapter.get("content") or "")
+    if chapter.get("generation_status") == "fallback":
+        return True
+    return bool(PLACEHOLDER_PATTERN.search(content))
+
+
+def _chapter_needs_refinement(chapter: dict[str, Any]) -> bool:
+    return chapter.get("generation_status") == "fallback" or _chapter_has_pending_markers(chapter)
+
+
+def _resolve_execution_profile(chapter_type: str, strategy_assets: dict[str, list[dict[str, Any]]]) -> str:
+    gene_ids = {str(item.get("asset_id")) for item in strategy_assets.get("genes", [])}
+    capsule_ids = {str(item.get("asset_id")) for item in strategy_assets.get("capsules", [])}
+    if chapter_type == "table" or "GENE_表格结构保真" in gene_ids or "CAPSULE_表格模板继承" in capsule_ids:
+        return "structure_first"
+    if chapter_type in {"declaration", "response", "material"} or "GENE_模板严格继承" in gene_ids:
+        return "template_first"
+    if chapter_type == "directory" or "CAPSULE_目录框架构建" in capsule_ids:
+        return "hierarchy_first"
+    return "standard"
+
+
+def _build_timeout_ralph_trace(
+    stage_name: str,
+    artifact: dict[str, Any],
+    evaluation: dict[str, Any],
+    reason: str,
+) -> dict[str, Any]:
+    summary = (evaluation or {}).get("summary") or {}
+    return {
+        "stage_name": stage_name,
+        "max_iterations": 1,
+        "iterations": 1,
+        "completed": False,
+        "stopped_by": "timeout",
+        "last_reason": reason,
+        "attempts": [
+            {
+                "iteration": 1,
+                "complete": False,
+                "reason": reason,
+                "score": summary.get("score", 0.0),
+                "blocking_items": [],
+                "next_actions": [],
+                "artifact_summary": {
+                    "keys": sorted(list((artifact or {}).keys()))[:20],
+                    "chapter_nodes": len((artifact.get("chapter_nodes") or [])) if isinstance(artifact, dict) else 0,
+                    "slot_list": len((artifact.get("slot_list") or [])) if isinstance(artifact, dict) else 0,
+                    "template_records": len((artifact.get("template_records") or [])) if isinstance(artifact, dict) else 0,
+                },
+            }
+        ],
+    }
+
+
+def _extract_feedback_target_chapter_ids(
+    feedback: dict[str, Any] | None,
+    chapters: list[dict[str, Any]],
+    *,
+    fill_artifact: dict[str, Any] | None = None,
+    format_artifact: dict[str, Any] | None = None,
+) -> list[str]:
+    chapter_ids: set[str] = set()
+
+    for action in (feedback or {}).get("next_actions") or []:
+        payload = action.get("payload") or {}
+        explicit_ids = payload.get("chapter_ids") or []
+        chapter_ids.update(str(item) for item in explicit_ids if item)
+
+    for slot in (fill_artifact or {}).get("pending_slots") or []:
+        chapter_uid = str(slot.get("chapter_uid") or "")
+        if chapter_uid:
+            chapter_ids.add(chapter_uid)
+
+    for violation in (format_artifact or {}).get("format_violations") or []:
+        chapter_uid = str(violation.get("chapter_uid") or "")
+        if chapter_uid:
+            chapter_ids.add(chapter_uid)
+
+    if not chapter_ids and feedback:
+        chapter_ids.update(
+            str(chapter.get("id") or chapter.get("chapter_uid"))
+            for chapter in chapters
+            if _chapter_needs_refinement(chapter)
+        )
+
+    return [item for item in chapter_ids if item]
+
+
+def _mark_chapters_for_loop_repair(
+    chapters_by_id: dict[str, dict[str, Any]],
+    target_ids: list[str],
+    *,
+    stage_name: str,
+    reason: str,
+) -> None:
+    for chapter_id in target_ids:
+        chapter = chapters_by_id.get(chapter_id)
+        if not chapter:
+            continue
+
+        chapter["loop_feedback"] = {
+            "stage": stage_name,
+            "reason": reason,
+        }
+        chapter["error_message"] = reason
+
+        chapter_type = str(chapter.get("type") or "")
+        if stage_name == "format":
+            chapter["forced_execution_profile"] = "structure_first" if chapter_type == "table" else "template_first"
+        elif stage_name == "quality":
+            chapter["forced_execution_profile"] = "structure_first" if chapter_type in {"table", "material"} else "template_first"
+        else:
+            chapter["forced_execution_profile"] = "template_first"
+
+
+def _build_fill_stage_artifact(
+    chapters: list[dict[str, Any]],
+    analysis: Optional[TenderAnalysis],
+    feedback: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    chapter_outputs: list[dict[str, Any]] = []
+    filled_slots: list[dict[str, Any]] = []
+    pending_slots: list[dict[str, Any]] = []
+    known_slot_ids = {str(slot.get("slot_id")) for slot in ((analysis.slot_list if analysis else []) or []) if slot.get("slot_id")}
+
+    for chapter in chapters:
+        chapter_uid = str(chapter.get("chapter_uid") or chapter.get("id") or "")
+        content = str(chapter.get("content") or "")
+        word_count = len(content.replace(" ", ""))
+        pending = _chapter_needs_refinement(chapter)
+        chapter_outputs.append(
+            {
+                "chapter_uid": chapter_uid,
+                "title": chapter.get("title"),
+                "type": chapter.get("type"),
+                "generation_status": chapter.get("generation_status"),
+                "skill_id": chapter.get("skill_id"),
+                "word_count": word_count,
+                "error_message": chapter.get("error_message"),
+                "pending": pending,
+            }
+        )
+        for slot_id in chapter.get("slot_ids") or []:
+            slot_payload = {
+                "slot_id": slot_id,
+                "chapter_uid": chapter_uid,
+                "chapter_title": chapter.get("title"),
+            }
+            if pending:
+                pending_slots.append(slot_payload)
+            else:
+                filled_slots.append(slot_payload)
+
+    for slot in ((analysis.slot_list if analysis else []) or []):
+        slot_id = str(slot.get("slot_id") or "")
+        if not slot_id or slot_id in {item["slot_id"] for item in filled_slots + pending_slots}:
+            continue
+        slot_payload = {
+            "slot_id": slot_id,
+            "chapter_uid": slot.get("chapter_uid"),
+            "chapter_title": slot.get("chapter_title") or slot.get("title"),
+        }
+        if slot_id in known_slot_ids:
+            pending_slots.append(slot_payload)
+
+    artifact = {
+        "chapter_outputs": chapter_outputs,
+        "filled_slots": filled_slots,
+        "pending_slots": pending_slots,
+        "feedback": feedback or {},
+    }
+    return _with_bid_artifact_meta(artifact, source="bid_generation_fill_stage")
+
+
+def _build_format_stage_artifact(
+    chapters: list[dict[str, Any]],
+    fill_artifact: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    rendered_chapters: list[dict[str, Any]] = []
+    format_violations: list[dict[str, Any]] = []
+
+    for chapter in chapters:
+        chapter_uid = str(chapter.get("chapter_uid") or chapter.get("id") or "")
+        content = str(chapter.get("content") or "")
+        html = chapter.get("html")
+        lines = [line.strip() for line in content.splitlines() if line.strip()]
+        looks_like_flattened_table = (
+            chapter.get("type") == "table"
+            and len(lines) >= 3
+            and not html
+            and "|" not in content
+            and "┌" not in content
+            and "<table" not in content.lower()
+        )
+        rendered_chapters.append(
+            {
+                "chapter_uid": chapter_uid,
+                "title": chapter.get("title"),
+                "type": chapter.get("type"),
+                "render_mode": "html" if html else "text",
+                "length": len(content),
+            }
+        )
+        if not content.strip():
+            format_violations.append(
+                {
+                    "chapter_uid": chapter_uid,
+                    "check_id": "empty_chapter_content",
+                    "detail": f"{chapter.get('title') or chapter_uid} 缺少正文内容",
+                }
+            )
+        if looks_like_flattened_table:
+            format_violations.append(
+                {
+                    "chapter_uid": chapter_uid,
+                    "check_id": "table_structure_not_preserved",
+                    "detail": f"{chapter.get('title') or chapter_uid} 可能未保留表格结构",
+                }
+            )
+
+    artifact = {
+        "rendered_chapters": rendered_chapters,
+        "format_violations": format_violations,
+        "upstream_fill_summary": (fill_artifact or {}).get("meta", {}).get("ralph_loop", {}),
+    }
+    return _with_bid_artifact_meta(
+        artifact,
+        source="bid_generation_format_stage",
+        fallback_used=bool(format_violations),
+        fallback_reason="format_violations_detected" if format_violations else None,
+    )
+
+
+def _build_quality_stage_artifact(
+    chapters: list[dict[str, Any]],
+    fill_artifact: dict[str, Any] | None = None,
+    format_artifact: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    checks: list[dict[str, Any]] = []
+    blocking_issues: list[dict[str, Any]] = []
+    chapter_count = len(chapters)
+    fallback_count = sum(1 for chapter in chapters if chapter.get("generation_status") == "fallback")
+    pending_slot_count = len((fill_artifact or {}).get("pending_slots") or [])
+    format_violations = (format_artifact or {}).get("format_violations") or []
+
+    checks.append({"check_id": "quality_has_chapters", "passed": chapter_count > 0})
+    checks.append({"check_id": "quality_fallback_controlled", "passed": fallback_count == 0})
+    checks.append({"check_id": "quality_pending_slots_controlled", "passed": pending_slot_count == 0})
+    checks.append({"check_id": "quality_format_clean", "passed": len(format_violations) == 0})
+
+    if fallback_count > 0:
+        blocking_issues.append({"issue": "fallback_chapters", "count": fallback_count})
+    if pending_slot_count > 0:
+        blocking_issues.append({"issue": "pending_slots", "count": pending_slot_count})
+    if format_violations:
+        blocking_issues.append({"issue": "format_violations", "count": len(format_violations)})
+
+    passed_count = sum(1 for item in checks if item["passed"])
+    score = round(passed_count / len(checks), 4) if checks else 0.0
+    artifact = {
+        "checks": checks,
+        "blocking_issues": blocking_issues,
+        "score_summary": {
+            "score": score,
+            "passed_checks": passed_count,
+            "total_checks": len(checks),
+        },
+    }
+    return _with_bid_artifact_meta(
+        artifact,
+        source="bid_generation_quality_stage",
+        fallback_used=bool(blocking_issues),
+        fallback_reason="quality_checks_failed" if blocking_issues else None,
+    )
+
+
 async def _generate_single_chapter_with_skill(
     project: Project,
     chapter: dict,
@@ -217,6 +521,17 @@ async def _generate_single_chapter_with_skill(
     )
     context_prompt = four_zone.build_prompt()
     chapter_timeout = min(timeout_by_type.get(chapter_type, 90), settings.bid_chapter_timeout_cap_seconds)
+    strategy_assets = recommend_assets_for_chapter(chapter_type, chapter.get("title", ""))
+    strategy_guidance = build_strategy_guidance(strategy_assets)
+    execution_profile = str(chapter.get("forced_execution_profile") or _resolve_execution_profile(chapter_type, strategy_assets))
+    chapter["strategy_assets"] = strategy_assets
+    chapter["strategy_genes"] = [asset.get("asset_id") for asset in strategy_assets.get("genes", [])]
+    chapter["strategy_capsules"] = [asset.get("asset_id") for asset in strategy_assets.get("capsules", [])]
+    chapter["execution_profile"] = execution_profile
+    if execution_profile == "structure_first":
+        chapter_timeout = min(chapter_timeout + 30, settings.bid_chapter_timeout_cap_seconds)
+    elif execution_profile == "template_first":
+        chapter_timeout = min(chapter_timeout + 15, settings.bid_chapter_timeout_cap_seconds)
 
     executor = get_executor()
     tender_payload = {
@@ -227,16 +542,12 @@ async def _generate_single_chapter_with_skill(
         "requirements": requirements,
     }
 
-    skill_by_type = {
-        "directory": "skill_00_cover_toc",
-        "declaration": "skill_02_declaration",
-        "table": "skill_03_table",
-        "response": "skill_04_response",
-        "technical": "skill_05_technical",
-        "service": "skill_06_service",
-        "material": "skill_07_material",
-    }
-    chapter.setdefault("skill_id", skill_by_type.get(chapter_type, "skill_05_technical"))
+    resolved_skill = rule_loader.resolve_skill_for_chapter(
+        chapter_type,
+        chapter.get("title", ""),
+        runtime_modes=["chapter_generate", "cover_toc_generate"],
+    )
+    chapter.setdefault("skill_id", resolved_skill.skill_id if resolved_skill else "skill_08_other")
 
     chapter_config = {
         "id": chapter.get("id"),
@@ -256,7 +567,14 @@ async def _generate_single_chapter_with_skill(
             "four_zone_context": context_prompt,
             "core_rules": core_rules,
             "requirements_text": req_text,
-            "template_mode": "strict" if is_template_chapter else "creative",
+            "template_mode": "strict" if is_template_chapter or execution_profile in {"template_first", "structure_first"} else "creative",
+            "recommended_assets": strategy_assets,
+            "recommended_genes": chapter["strategy_genes"],
+            "recommended_capsules": chapter["strategy_capsules"],
+            "strategy_guidance": strategy_guidance,
+            "execution_profile": execution_profile,
+            "loop_feedback": chapter.get("loop_feedback"),
+            "chapter": chapter,
         },
     )
     try:
@@ -340,6 +658,158 @@ async def _enhance_chapters_with_skills(
             await on_chapter_done(index, updated)
 
     return chapters
+
+
+async def rerun_bid_stage(
+    *,
+    project: Project,
+    analysis: Optional[TenderAnalysis],
+    bid_version: BidVersion,
+    db: AsyncSession,
+    target_stage: str,
+    chapter_ids: list[str] | None = None,
+) -> dict[str, Any]:
+    if not isinstance(bid_version.content, dict):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="当前投标书版本内容不可重跑")
+
+    content = dict(bid_version.content or {})
+    chapters = [dict(chapter) for chapter in (content.get("chapters") or [])]
+    if not chapters:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="当前投标书版本缺少章节内容")
+
+    selected_ids = {str(item) for item in (chapter_ids or []) if item}
+    if selected_ids:
+        selected_chapter_ids = [
+            str(chapter.get("id") or chapter.get("chapter_uid") or "")
+            for chapter in chapters
+            if str(chapter.get("id") or chapter.get("chapter_uid") or "") in selected_ids
+        ]
+        if not selected_chapter_ids:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="未匹配到需要重跑的章节")
+    else:
+        selected_chapter_ids = [
+            str(chapter.get("id") or chapter.get("chapter_uid") or "")
+            for chapter in chapters
+            if str(chapter.get("id") or chapter.get("chapter_uid") or "")
+        ]
+
+    chapters_by_id = {str(chapter.get("id") or chapter.get("chapter_uid")): chapter for chapter in chapters}
+    current_artifacts = dict(content.get("artifacts") or {})
+    current_evaluations = dict(content.get("evaluations") or {})
+    current_loops = dict(content.get("ralph_loop") or {})
+
+    if target_stage == WorkflowStage.FILL_SLOTS.value:
+        target_chapters = [dict(chapters_by_id[chapter_id]) for chapter_id in selected_chapter_ids if chapter_id in chapters_by_id]
+        enhanced_subset = await _enhance_chapters_with_skills(project, target_chapters, analysis)
+        for updated in enhanced_subset:
+            chapter_id = str(updated.get("id") or updated.get("chapter_uid"))
+            chapters_by_id[chapter_id] = updated
+        for idx, chapter in enumerate(chapters):
+            chapter_id = str(chapter.get("id") or chapter.get("chapter_uid"))
+            chapters[idx] = chapters_by_id.get(chapter_id, chapter)
+
+        fill_artifact = _build_fill_stage_artifact(chapters, analysis)
+        current_artifacts["fill_stage"] = fill_artifact
+        current_evaluations["fill_stage"] = evaluate_fill_stage(fill_artifact)
+        current_loops["fill"] = ((fill_artifact.get("meta") or {}).get("ralph_loop") or {})
+
+    elif target_stage == WorkflowStage.FORMAT_ENFORCE.value:
+        fill_artifact = current_artifacts.get("fill_stage") or _build_fill_stage_artifact(chapters, analysis)
+        format_artifact = _build_format_stage_artifact(chapters, fill_artifact)
+        if selected_ids:
+            selected_set = set(selected_chapter_ids)
+            format_artifact["rendered_chapters"] = [
+                item for item in (format_artifact.get("rendered_chapters") or [])
+                if str(item.get("chapter_uid") or "") in selected_set
+            ]
+            format_artifact["format_violations"] = [
+                item for item in (format_artifact.get("format_violations") or [])
+                if str(item.get("chapter_uid") or "") in selected_set
+            ]
+        current_artifacts["fill_stage"] = fill_artifact
+        current_artifacts["format_stage"] = format_artifact
+        current_evaluations["fill_stage"] = evaluate_fill_stage(fill_artifact)
+        current_evaluations["format_stage"] = evaluate_format_stage(format_artifact)
+        current_loops["format"] = ((format_artifact.get("meta") or {}).get("ralph_loop") or {})
+
+    elif target_stage == WorkflowStage.QUALITY_CHECK.value:
+        fill_artifact = current_artifacts.get("fill_stage") or _build_fill_stage_artifact(chapters, analysis)
+        format_artifact = current_artifacts.get("format_stage") or _build_format_stage_artifact(chapters, fill_artifact)
+        quality_artifact = _build_quality_stage_artifact(chapters, fill_artifact, format_artifact)
+        if selected_ids:
+            selected_set = set(selected_chapter_ids)
+            related_pending = [
+                item for item in (fill_artifact.get("pending_slots") or [])
+                if str(item.get("chapter_uid") or "") in selected_set
+            ]
+            related_violations = [
+                item for item in (format_artifact.get("format_violations") or [])
+                if str(item.get("chapter_uid") or "") in selected_set
+            ]
+            blocking_issues = []
+            if related_pending:
+                blocking_issues.append({"issue": "pending_slots", "count": len(related_pending)})
+            if related_violations:
+                blocking_issues.append({"issue": "format_violations", "count": len(related_violations)})
+            quality_artifact["blocking_issues"] = blocking_issues
+            quality_artifact["checks"] = [
+                {"check_id": "quality_pending_slots_controlled", "passed": len(related_pending) == 0},
+                {"check_id": "quality_format_clean", "passed": len(related_violations) == 0},
+            ]
+            passed_count = sum(1 for item in quality_artifact["checks"] if item["passed"])
+            quality_artifact["score_summary"] = {
+                "score": round(passed_count / len(quality_artifact["checks"]), 4) if quality_artifact["checks"] else 0.0,
+                "passed_checks": passed_count,
+                "total_checks": len(quality_artifact["checks"]),
+            }
+        current_artifacts["fill_stage"] = fill_artifact
+        current_artifacts["format_stage"] = format_artifact
+        current_artifacts["quality_stage"] = quality_artifact
+        current_evaluations["fill_stage"] = evaluate_fill_stage(fill_artifact)
+        current_evaluations["format_stage"] = evaluate_format_stage(format_artifact)
+        current_evaluations["quality_stage"] = evaluate_quality_stage(quality_artifact)
+        current_loops["quality"] = ((quality_artifact.get("meta") or {}).get("ralph_loop") or {})
+
+    elif target_stage == WorkflowStage.EXPORT.value:
+        fill_artifact = current_artifacts.get("fill_stage") or _build_fill_stage_artifact(chapters, analysis)
+        format_artifact = current_artifacts.get("format_stage") or _build_format_stage_artifact(chapters, fill_artifact)
+        quality_artifact = current_artifacts.get("quality_stage") or _build_quality_stage_artifact(chapters, fill_artifact, format_artifact)
+        current_artifacts["fill_stage"] = fill_artifact
+        current_artifacts["format_stage"] = format_artifact
+        current_artifacts["quality_stage"] = quality_artifact
+        current_evaluations["fill_stage"] = evaluate_fill_stage(fill_artifact)
+        current_evaluations["format_stage"] = evaluate_format_stage(format_artifact)
+        current_evaluations["quality_stage"] = evaluate_quality_stage(quality_artifact)
+        content["export_snapshot"] = {
+            "chapter_count": len(chapters),
+            "selected_chapter_ids": selected_chapter_ids,
+            "generated_at": datetime.now(timezone.utc).isoformat(),
+            "status": "ready",
+        }
+    else:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"暂不支持该生成阶段重跑: {target_stage}")
+
+    content["chapters"] = chapters
+    content["artifacts"] = current_artifacts
+    content["evaluations"] = current_evaluations
+    content["ralph_loop"] = current_loops
+    bid_version.content = content
+    flag_modified(bid_version, "content")
+    bid_version.status = "completed"
+    bid_version.progress = 100
+    bid_version.word_count = sum(len((c.get("content") or "").replace(" ", "")) for c in chapters)
+    project.status = ProjectStatus.COMPLETED
+    await db.commit()
+    await db.refresh(bid_version)
+
+    return {
+        "bid_version_id": str(bid_version.id),
+        "status": bid_version.status,
+        "target_stage": target_stage,
+        "chapter_count": len(chapters),
+        "selected_chapter_ids": selected_chapter_ids,
+        "artifact_keys": sorted(list(current_artifacts.keys())),
+    }
 
 
 @router.get("", response_model=BidVersionListResponse)
@@ -445,7 +915,7 @@ async def generate_bid(
     bid_version = BidVersion(
         project_id=project_id_str,
         version_number=new_version_number,
-        content={"chapters": chapters},
+        content={"chapters": chapters, "ralph_loop": {}, "artifacts": {}, "evaluations": {}},
         status="generating",
         progress=0,
         word_count=0,
@@ -462,23 +932,202 @@ async def generate_bid(
         total = max(1, len(chapters))
         completed_indices.add(index)
         completed = len(completed_indices)
-        bid_version.content = {"chapters": chapters}
+        current_content = dict(bid_version.content or {})
+        current_content["chapters"] = chapters
+        bid_version.content = current_content
         flag_modified(bid_version, "content")
         bid_version.progress = min(99, int(completed / total * 100))
         await db.commit()
 
-    try:
-        chapters = await asyncio.wait_for(
-            _enhance_chapters_with_skills(
-                project,
-                chapters,
-                analysis,
-                on_chapter_done=_checkpoint,
-            ),
-            timeout=settings.bid_generation_timeout_seconds,
+    fill_loop_policy = RalphLoopPolicy(
+        max_iterations=2,
+        max_stage_duration_seconds=max(60, settings.bid_generation_timeout_seconds),
+        stop_on_score=0.9,
+        breaker_on_repeated_reason=2,
+    )
+
+    chapters_by_id = {str(chapter.get("id") or chapter.get("chapter_uid")): chapter for chapter in chapters}
+
+    async def _fill_stage_iteration(feedback: dict | None = None) -> dict:
+        current_fill_artifact = bid_version.content.get("artifacts", {}).get("fill_stage") if isinstance(bid_version.content, dict) else None
+        target_ids = _extract_feedback_target_chapter_ids(feedback, chapters, fill_artifact=current_fill_artifact)
+        if not target_ids:
+            target_ids = [
+                str(chapter.get("id") or chapter.get("chapter_uid"))
+                for chapter in chapters
+                if not feedback or _chapter_needs_refinement(chapter)
+            ]
+        if not target_ids:
+            target_ids = [str(chapter.get("id") or chapter.get("chapter_uid")) for chapter in chapters]
+
+        if feedback and target_ids:
+            _mark_chapters_for_loop_repair(
+                chapters_by_id,
+                target_ids,
+                stage_name="fill",
+                reason=str(feedback.get("reason") or "填充阶段需要继续收敛"),
+            )
+        target_chapters = [dict(chapters_by_id[chapter_id]) for chapter_id in target_ids if chapter_id in chapters_by_id]
+        if target_chapters:
+            enhanced_subset = await _enhance_chapters_with_skills(project, target_chapters, analysis)
+            for updated in enhanced_subset:
+                chapter_id = str(updated.get("id") or updated.get("chapter_uid"))
+                chapters_by_id[chapter_id] = updated
+
+        for index, chapter in enumerate(chapters):
+            chapter_id = str(chapter.get("id") or chapter.get("chapter_uid"))
+            chapters[index] = chapters_by_id.get(chapter_id, chapter)
+
+        return _build_fill_stage_artifact(chapters, analysis, feedback)
+
+    async def _fill_stage_handler() -> dict:
+        runner = StageLoopRunner("fill", fill_loop_policy)
+        return await runner.run(_fill_stage_iteration, verify_fill_completion)
+
+    async def _format_stage_iteration(feedback: dict | None = None) -> dict:
+        artifacts = bid_version.content.get("artifacts", {}) if isinstance(bid_version.content, dict) else {}
+        fill_artifact = artifacts.get("fill_stage")
+        previous_format_artifact = artifacts.get("format_stage")
+        target_ids = _extract_feedback_target_chapter_ids(
+            feedback,
+            chapters,
+            fill_artifact=fill_artifact,
+            format_artifact=previous_format_artifact,
         )
+        if feedback and target_ids:
+            _mark_chapters_for_loop_repair(
+                chapters_by_id,
+                target_ids,
+                stage_name="format",
+                reason=str(feedback.get("reason") or "格式阶段需要继续修复"),
+            )
+            target_chapters = [dict(chapters_by_id[chapter_id]) for chapter_id in target_ids if chapter_id in chapters_by_id]
+            if target_chapters:
+                enhanced_subset = await _enhance_chapters_with_skills(project, target_chapters, analysis)
+                for updated in enhanced_subset:
+                    chapter_id = str(updated.get("id") or updated.get("chapter_uid"))
+                    chapters_by_id[chapter_id] = updated
+                for index, chapter in enumerate(chapters):
+                    chapter_id = str(chapter.get("id") or chapter.get("chapter_uid"))
+                    chapters[index] = chapters_by_id.get(chapter_id, chapter)
+        return _build_format_stage_artifact(chapters, fill_artifact)
+
+    async def _format_stage_handler() -> dict:
+        runner = StageLoopRunner("format", RalphLoopPolicy(max_iterations=2, max_stage_duration_seconds=60, stop_on_score=0.9))
+        return await runner.run(_format_stage_iteration, verify_format_completion)
+
+    async def _quality_stage_iteration(feedback: dict | None = None) -> dict:
+        artifacts = bid_version.content.get("artifacts", {}) if isinstance(bid_version.content, dict) else {}
+        fill_artifact = artifacts.get("fill_stage")
+        format_artifact = artifacts.get("format_stage")
+        target_ids = _extract_feedback_target_chapter_ids(
+            feedback,
+            chapters,
+            fill_artifact=fill_artifact,
+            format_artifact=format_artifact,
+        )
+        if feedback and target_ids:
+            _mark_chapters_for_loop_repair(
+                chapters_by_id,
+                target_ids,
+                stage_name="quality",
+                reason=str(feedback.get("reason") or "质检阶段需要回退修复"),
+            )
+            target_chapters = [dict(chapters_by_id[chapter_id]) for chapter_id in target_ids if chapter_id in chapters_by_id]
+            if target_chapters:
+                enhanced_subset = await _enhance_chapters_with_skills(project, target_chapters, analysis)
+                for updated in enhanced_subset:
+                    chapter_id = str(updated.get("id") or updated.get("chapter_uid"))
+                    chapters_by_id[chapter_id] = updated
+                for index, chapter in enumerate(chapters):
+                    chapter_id = str(chapter.get("id") or chapter.get("chapter_uid"))
+                    chapters[index] = chapters_by_id.get(chapter_id, chapter)
+                fill_artifact = _build_fill_stage_artifact(chapters, analysis, feedback)
+                format_artifact = _build_format_stage_artifact(chapters, fill_artifact)
+                current_content = dict(bid_version.content or {})
+                current_content.setdefault("artifacts", {})
+                current_content.setdefault("evaluations", {})
+                current_content["chapters"] = chapters
+                current_content["artifacts"]["fill_stage"] = fill_artifact
+                current_content["artifacts"]["format_stage"] = format_artifact
+                current_content["evaluations"]["fill_stage"] = evaluate_fill_stage(fill_artifact)
+                current_content["evaluations"]["format_stage"] = evaluate_format_stage(format_artifact)
+                bid_version.content = current_content
+                flag_modified(bid_version, "content")
+                await db.commit()
+        return _build_quality_stage_artifact(
+            chapters,
+            fill_artifact,
+            format_artifact,
+        )
+
+    async def _quality_stage_handler() -> dict:
+        runner = StageLoopRunner("quality", RalphLoopPolicy(max_iterations=2, max_stage_duration_seconds=60, stop_on_score=0.9))
+        return await runner.run(_quality_stage_iteration, verify_quality_completion)
+
+    try:
+        chapters = await asyncio.wait_for(_enhance_chapters_with_skills(project, chapters, analysis, on_chapter_done=_checkpoint), timeout=settings.bid_generation_timeout_seconds)
+        fill_artifact = await _fill_stage_handler()
+        fill_evaluation = evaluate_fill_stage(fill_artifact)
+
+        current_content = dict(bid_version.content or {})
+        current_content["chapters"] = chapters
+        current_content.setdefault("artifacts", {})
+        current_content.setdefault("evaluations", {})
+        current_content.setdefault("ralph_loop", {})
+        current_content["artifacts"]["fill_stage"] = fill_artifact
+        current_content["evaluations"]["fill_stage"] = fill_evaluation
+        current_content["ralph_loop"]["fill"] = ((fill_artifact.get("meta") or {}).get("ralph_loop") or {})
+        bid_version.content = current_content
+        flag_modified(bid_version, "content")
+        await db.commit()
+
+        format_artifact = await _format_stage_handler()
+        format_evaluation = evaluate_format_stage(format_artifact)
+
+        current_content = dict(bid_version.content or {})
+        current_content["artifacts"]["format_stage"] = format_artifact
+        current_content["evaluations"]["format_stage"] = format_evaluation
+        current_content["ralph_loop"]["format"] = ((format_artifact.get("meta") or {}).get("ralph_loop") or {})
+        bid_version.content = current_content
+        flag_modified(bid_version, "content")
+        await db.commit()
+
+        quality_artifact = await _quality_stage_handler()
+        quality_evaluation = evaluate_quality_stage(quality_artifact)
+
+        current_content = dict(bid_version.content or {})
+        current_content["artifacts"]["quality_stage"] = quality_artifact
+        current_content["evaluations"]["quality_stage"] = quality_evaluation
+        current_content["ralph_loop"]["quality"] = ((quality_artifact.get("meta") or {}).get("ralph_loop") or {})
+        bid_version.content = current_content
+        flag_modified(bid_version, "content")
+        await db.commit()
     except asyncio.TimeoutError:
-        bid_version.content = {"chapters": chapters}
+        timeout_fill_artifact = _build_fill_stage_artifact(chapters, analysis)
+        timeout_format_artifact = _build_format_stage_artifact(chapters, timeout_fill_artifact)
+        timeout_quality_artifact = _build_quality_stage_artifact(chapters, timeout_fill_artifact, timeout_format_artifact)
+        timeout_fill_evaluation = evaluate_fill_stage(timeout_fill_artifact)
+        timeout_format_evaluation = evaluate_format_stage(timeout_format_artifact)
+        timeout_quality_evaluation = evaluate_quality_stage(timeout_quality_artifact)
+        bid_version.content = {
+            "chapters": chapters,
+            "artifacts": {
+                "fill_stage": timeout_fill_artifact,
+                "format_stage": timeout_format_artifact,
+                "quality_stage": timeout_quality_artifact,
+            },
+            "evaluations": {
+                "fill_stage": timeout_fill_evaluation,
+                "format_stage": timeout_format_evaluation,
+                "quality_stage": timeout_quality_evaluation,
+            },
+            "ralph_loop": {
+                "fill": _build_timeout_ralph_trace("fill", timeout_fill_artifact, timeout_fill_evaluation, "生成总流程超时，填充阶段提前终止"),
+                "format": _build_timeout_ralph_trace("format", timeout_format_artifact, timeout_format_evaluation, "生成总流程超时，格式阶段提前终止"),
+                "quality": _build_timeout_ralph_trace("quality", timeout_quality_artifact, timeout_quality_evaluation, "生成总流程超时，质检阶段提前终止"),
+            },
+        }
         flag_modified(bid_version, "content")
         bid_version.status = "completed"
         bid_version.progress = 100
@@ -500,18 +1149,15 @@ async def generate_bid(
         raise
 
     # 统一补齐章节状态，避免前端出现“无状态”导致无法判断进度
-    default_skill_by_type = {
-        "directory": "skill_00_cover_toc",
-        "declaration": "skill_02_declaration",
-        "table": "skill_03_table",
-        "response": "skill_04_response",
-        "technical": "skill_05_technical",
-        "service": "skill_06_service",
-        "material": "skill_07_material",
-    }
+    rule_loader = SkillRuleLoader()
     for chapter in chapters:
         ctype = chapter.get("type", "technical")
-        chapter.setdefault("skill_id", default_skill_by_type.get(ctype, "skill_05_technical"))
+        resolved = rule_loader.resolve_skill_for_chapter(
+            ctype,
+            str(chapter.get("title") or ""),
+            runtime_modes=["chapter_generate", "cover_toc_generate"],
+        )
+        chapter.setdefault("skill_id", resolved.skill_id if resolved else "skill_08_other")
         if not chapter.get("generation_status"):
             chapter["generation_status"] = "fallback"
             chapter["error_message"] = chapter.get("error_message") or "章节未执行到技能生成，已保留基础草稿"
@@ -519,7 +1165,9 @@ async def generate_bid(
             chapter["error_message"] = "技能生成未成功，已保留基础草稿"
 
     word_count = sum(len((c.get("content") or "").replace(" ", "")) for c in chapters)
-    bid_version.content = {"chapters": chapters}
+    current_content = dict(bid_version.content or {})
+    current_content["chapters"] = chapters
+    bid_version.content = current_content
     flag_modified(bid_version, "content")
     bid_version.status = "completed"
     bid_version.progress = 100

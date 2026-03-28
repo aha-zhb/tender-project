@@ -1,0 +1,7 @@
+{
+  "sample_id": "sample_road_construction_v19_regression",
+  "project_name": "v19",
+  "industry": "construction",
+  "sample_kind": "degraded_success",
+  "notes": "真实工程类样本，目录已多层化但模板/空位覆盖明显弱于 v22。"
+}

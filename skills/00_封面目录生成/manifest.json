@@ -1,0 +1,18 @@
+{
+  "skill_id": "skill_00_cover_toc",
+  "name": "封面与目录生成",
+  "description": "根据项目事实与目录框架生成封面、目录与目录-章节映射。",
+  "chapter_types": ["directory", "cover", "toc"],
+  "trigger_keywords": ["封面", "目录", "投标文件组成", "投标文件格式", "目录框架"],
+  "title_patterns": ["封面", "目录", "投标文件组成", "投标文件格式", "目录框架"],
+  "recommended_genes": ["GENE_目录标题严格继承", "GENE_模板严格继承"],
+  "recommended_capsules": ["CAPSULE_目录框架构建"],
+  "semantic_tags": ["directory", "outline", "cover"],
+  "skill_type": "COVER_TOC",
+  "fill_method": "AUTO_GENERATE",
+  "timeout_seconds": 60,
+  "priority": 10,
+  "enable_fallback": false,
+  "runtime_mode": "cover_toc_generate",
+  "output_mode": "json"
+}

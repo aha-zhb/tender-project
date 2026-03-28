@@ -1,0 +1,182 @@
+{
+  "parse_has_project_name": {
+    "stage": "parse",
+    "title": "项目名称缺失",
+    "reason": "解析阶段未稳定识别项目名称。",
+    "next_action": "repair_parse_fields",
+    "description": "补抽项目名称字段，并核对证据片段。",
+    "recommended_genes": ["GENE_模板严格继承"],
+    "recommended_capsules": []
+  },
+  "parse_has_deadline": {
+    "stage": "parse",
+    "title": "截止时间缺失",
+    "reason": "解析阶段未稳定识别投标截止时间或递交截止时间。",
+    "next_action": "repair_parse_fields",
+    "description": "补抽截止时间字段，并优先检查公告章节。",
+    "recommended_genes": ["GENE_模板严格继承"],
+    "recommended_capsules": []
+  },
+  "parse_has_format_location": {
+    "stage": "parse",
+    "title": "投标文件格式章节缺失",
+    "reason": "解析阶段未稳定识别投标文件格式所在章节。",
+    "next_action": "repair_parse_fields",
+    "description": "补抽投标文件格式所在章节，并核对目录与正文锚点。",
+    "recommended_genes": ["GENE_目录标题严格继承", "GENE_模板严格继承"],
+    "recommended_capsules": ["CAPSULE_目录框架构建"]
+  },
+  "parse_has_composition_flag": {
+    "stage": "parse",
+    "title": "投标文件组成标记缺失",
+    "reason": "解析阶段未明确给出是否存在投标文件目录或模板章节。",
+    "next_action": "repair_parse_fields",
+    "description": "补充投标文件组成判定，并记录依据。",
+    "recommended_genes": ["GENE_目录标题严格继承"],
+    "recommended_capsules": ["CAPSULE_目录框架构建"]
+  },
+  "parse_has_verify_trace": {
+    "stage": "parse",
+    "title": "解析验证轨迹缺失",
+    "reason": "解析阶段没有保留完整的验证结果。",
+    "next_action": "repair_parse_fields",
+    "description": "补齐解析 verify 结果与修复轨迹。",
+    "recommended_genes": [],
+    "recommended_capsules": []
+  },
+  "framework_has_nodes": {
+    "stage": "framework",
+    "title": "目录节点缺失",
+    "reason": "目录阶段没有产出有效章节节点。",
+    "next_action": "repair_directory_tree",
+    "description": "重新提取目录树，并确保至少输出一级与叶子节点。",
+    "recommended_genes": ["GENE_目录标题严格继承"],
+    "recommended_capsules": ["CAPSULE_目录框架构建"]
+  },
+  "framework_is_multilevel": {
+    "stage": "framework",
+    "title": "目录层级不足",
+    "reason": "目录阶段未保留招标书中的多层目录结构。",
+    "next_action": "repair_directory_tree",
+    "description": "重新提取多层目录，并避免把目录树压平成一级。",
+    "recommended_genes": ["GENE_目录标题严格继承"],
+    "recommended_capsules": ["CAPSULE_目录框架构建"]
+  },
+  "framework_source_marked": {
+    "stage": "framework",
+    "title": "目录来源未标记",
+    "reason": "目录阶段没有保留目录来源策略。",
+    "next_action": "repair_directory_tree",
+    "description": "补记录目录来源、章节定位与提取策略。",
+    "recommended_genes": [],
+    "recommended_capsules": ["CAPSULE_目录框架构建"]
+  },
+  "framework_no_silent_fallback": {
+    "stage": "framework",
+    "title": "目录存在隐式回退",
+    "reason": "目录阶段发生了 fallback，但没有清晰暴露。",
+    "next_action": "repair_directory_tree",
+    "description": "显式标记 fallback，并优先恢复 Skill-first 主路径。",
+    "recommended_genes": [],
+    "recommended_capsules": ["CAPSULE_目录框架构建"]
+  },
+  "slot_stage_has_nodes": {
+    "stage": "slot_material",
+    "title": "模板节点缺失",
+    "reason": "模板阶段缺少可用于继承模板的章节节点。",
+    "next_action": "repair_slot_material_stage",
+    "description": "补齐模板阶段输入节点，确保节点级模板抽取可执行。",
+    "recommended_genes": ["GENE_模板严格继承"],
+    "recommended_capsules": []
+  },
+  "slot_stage_has_templates": {
+    "stage": "slot_material",
+    "title": "模板正文缺失",
+    "reason": "模板阶段未输出有效模板正文。",
+    "next_action": "repair_slot_material_stage",
+    "description": "重新抽取章节模板正文，并核对正文窗口。",
+    "recommended_genes": ["GENE_模板严格继承"],
+    "recommended_capsules": []
+  },
+  "slot_stage_has_slots": {
+    "stage": "slot_material",
+    "title": "空位识别不足",
+    "reason": "模板阶段没有稳定识别待填空位。",
+    "next_action": "repair_slot_material_stage",
+    "description": "重新识别显式与隐式空位，并建立空位清单。",
+    "recommended_genes": ["GENE_模板严格继承"],
+    "recommended_capsules": []
+  },
+  "slot_stage_table_preserved": {
+    "stage": "slot_material",
+    "title": "表格结构退化",
+    "reason": "表格类节点未保留结构化格式。",
+    "next_action": "repair_slot_material_stage",
+    "description": "优先恢复原始表格结构，必要时使用表格保真资产。",
+    "recommended_genes": ["GENE_模板严格继承", "GENE_表格结构保真"],
+    "recommended_capsules": ["CAPSULE_表格模板继承"]
+  },
+  "fill_has_outputs": {
+    "stage": "fill",
+    "title": "章节输出不足",
+    "reason": "填充阶段没有稳定产出章节内容。",
+    "next_action": "repair_fill_stage",
+    "description": "重跑受影响章节，并核对技能选择与模板输入。",
+    "recommended_genes": ["GENE_模板严格继承"],
+    "recommended_capsules": []
+  },
+  "fill_pending_slots_controlled": {
+    "stage": "fill",
+    "title": "待填空位未收敛",
+    "reason": "填充阶段仍遗留较多未处理空位。",
+    "next_action": "repair_fill_stage",
+    "description": "针对待填空位做定向补填或标注为待补材料。",
+    "recommended_genes": ["GENE_模板严格继承"],
+    "recommended_capsules": []
+  },
+  "format_has_rendered_output": {
+    "stage": "format",
+    "title": "格式化输出缺失",
+    "reason": "格式阶段未产生有效渲染内容。",
+    "next_action": "repair_format_stage",
+    "description": "重建格式化章节输出，并检查渲染失败原因。",
+    "recommended_genes": ["GENE_模板严格继承"],
+    "recommended_capsules": []
+  },
+  "format_violations_controlled": {
+    "stage": "format",
+    "title": "格式违规未收敛",
+    "reason": "格式阶段仍存在明显格式违规项。",
+    "next_action": "repair_format_stage",
+    "description": "按违规项定向修复表格、段落与版式。",
+    "recommended_genes": ["GENE_模板严格继承", "GENE_表格结构保真"],
+    "recommended_capsules": ["CAPSULE_表格模板继承"]
+  },
+  "quality_has_checks": {
+    "stage": "quality",
+    "title": "质检检查缺失",
+    "reason": "质检阶段未执行完整检查项。",
+    "next_action": "repair_quality_stage",
+    "description": "补齐质检检查项，并重新生成质检摘要。",
+    "recommended_genes": [],
+    "recommended_capsules": []
+  },
+  "quality_no_blocking_issues": {
+    "stage": "quality",
+    "title": "存在阻塞问题",
+    "reason": "质检阶段仍有阻塞问题未解决。",
+    "next_action": "repair_quality_stage",
+    "description": "定位阻塞问题来源章节，并回退前置阶段修复。",
+    "recommended_genes": ["GENE_模板严格继承", "GENE_表格结构保真"],
+    "recommended_capsules": ["CAPSULE_目录框架构建", "CAPSULE_表格模板继承"]
+  },
+  "quality_score_threshold": {
+    "stage": "quality",
+    "title": "综合质量分未达标",
+    "reason": "质检综合得分未达到发布阈值。",
+    "next_action": "repair_quality_stage",
+    "description": "回看低分阶段，按问题严重度优先修复。",
+    "recommended_genes": ["GENE_模板严格继承"],
+    "recommended_capsules": []
+  }
+}

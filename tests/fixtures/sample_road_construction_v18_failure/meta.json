@@ -1,0 +1,7 @@
+{
+  "sample_id": "sample_road_construction_v18_failure",
+  "project_name": "v18",
+  "industry": "construction",
+  "sample_kind": "failure_signature",
+  "notes": "真实工程类失败样本，仍呈现旧逻辑的一级目录/模板极少特征。"
+}

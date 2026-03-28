@@ -1,0 +1,33 @@
+{
+  "skill_id": "skill_11_template_slots",
+  "name": "模板空位抽取",
+  "description": "按目录节点一次性提取模板、空位、材料，并尽量保留表格结构与视觉样式。",
+  "chapter_types": ["template_slot_extract"],
+  "trigger_keywords": ["模板继承", "空位识别", "占位符", "模板抽取", "材料提取", "表格保真"],
+  "skill_type": "ANALYZE",
+  "fill_method": "ANALYZE",
+  "timeout_seconds": 120,
+  "priority": 18,
+  "enable_fallback": false,
+  "runtime_mode": "template_slot_extract",
+  "output_mode": "json",
+  "inputs": [
+    "chapter_node",
+    "node_window_text",
+    "format_section_text",
+    "requirements_text"
+  ],
+  "outputs": [
+    "template_record",
+    "slot_list",
+    "material_items",
+    "evidence",
+    "warnings"
+  ],
+  "semantic_tags": [
+    "template",
+    "slots",
+    "materials",
+    "table_fidelity"
+  ]
+}

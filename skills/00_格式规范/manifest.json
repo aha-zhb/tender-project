@@ -1,0 +1,8 @@
+{
+  "skill_id": "00_format",
+  "name": "格式规范",
+  "description": "格式规则资产，仅作为规则注入，不参与独立运行时注册。",
+  "runnable": false,
+  "runtime_mode": "format_rule",
+  "output_mode": "text"
+}

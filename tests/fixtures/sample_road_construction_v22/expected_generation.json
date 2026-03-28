@@ -1,0 +1,14 @@
+{
+  "min_chapter_count": 10,
+  "required_artifacts": [
+    "fill_stage",
+    "format_stage",
+    "quality_stage"
+  ],
+  "required_evaluations": [
+    "fill",
+    "format",
+    "quality"
+  ],
+  "max_format_violations": 0
+}

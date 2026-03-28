@@ -1,0 +1,133 @@
+{
+  "project_name": "",
+  "budget": null,
+  "key_requirements": [
+    {
+      "category": "关键要求",
+      "requirements": [
+        "示例要求"
+      ],
+      "priority": 1
+    }
+  ],
+  "scoring_criteria": [
+    {
+      "category": "评分项",
+      "content": "示例评分规则"
+    }
+  ],
+  "parse_profile": {
+    "project_basic_info": {
+      "project_name": {
+        "value": null,
+        "evidence": null
+      },
+      "project_no": {
+        "value": null,
+        "evidence": null
+      },
+      "project_location": {
+        "value": null,
+        "evidence": null
+      },
+      "tender_method": {
+        "value": null,
+        "evidence": null
+      },
+      "funding_source_and_status": {
+        "value": null,
+        "evidence": null
+      },
+      "bid_open_time": {
+        "value": null,
+        "evidence": null
+      },
+      "bid_deadline": {
+        "value": null,
+        "evidence": null
+      },
+      "bid_open_location": {
+        "value": null,
+        "evidence": null
+      },
+      "bid_submission_location": {
+        "value": null,
+        "evidence": null
+      }
+    },
+    "tender_org_info": {
+      "tenderer_name": {
+        "value": null,
+        "evidence": null
+      },
+      "tenderer_address": {
+        "value": null,
+        "evidence": null
+      },
+      "tenderer_contact": {
+        "value": null,
+        "evidence": null
+      },
+      "agency_name": {
+        "value": null,
+        "evidence": null
+      },
+      "agency_address": {
+        "value": null,
+        "evidence": null
+      },
+      "agency_contact": {
+        "value": null,
+        "evidence": null
+      },
+      "bid_bond_amount": {
+        "value": null,
+        "evidence": null
+      },
+      "agency_fee": {
+        "value": null,
+        "evidence": null
+      }
+    },
+    "registration_info": {
+      "registration_deadline": {
+        "value": null,
+        "evidence": null
+      },
+      "registration_requirements": {
+        "value": null,
+        "evidence": null
+      }
+    },
+    "qualification_and_rejection": {
+      "bidder_qualification_requirements": [],
+      "deviation_requirements": [],
+      "rejection_conditions": []
+    },
+    "pricing_and_business_terms": {
+      "pricing_requirements": [],
+      "business_terms": []
+    },
+    "bid_document_composition": {
+      "composition_form": {
+        "value": null,
+        "evidence": null
+      },
+      "has_bid_directory_or_chapter_template": {
+        "value": false,
+        "evidence": null
+      },
+      "format_chapter_location": {
+        "value": null,
+        "evidence": null
+      }
+    },
+    "evaluation_requirements": {
+      "scoring_summary": []
+    },
+    "signature_seal_and_packaging": {
+      "signature_and_seal_requirements": [],
+      "packaging_and_sealing_requirements": []
+    }
+  }
+}

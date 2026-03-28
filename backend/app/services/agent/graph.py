@@ -403,18 +403,27 @@ class BidGenerationGraph:
         logger.info("[BidGeneration] 规划章节")
         
         tender_info = state.get("tender_info", {})
+        from ..skill.loader import SkillRuleLoader
+        rule_loader = SkillRuleLoader()
+        def _skill_id_for(chapter_type: str, title: str) -> str:
+            resolved = rule_loader.resolve_skill_for_chapter(
+                chapter_type,
+                title,
+                runtime_modes=["chapter_generate", "cover_toc_generate"],
+            )
+            return resolved.skill_id if resolved else "skill_08_other"
         
         # 根据招标要求和模板规划章节
         chapters = [
-            {"id": "cover", "type": "cover", "name": "封面目录", "skill": "skill_00_cover_toc"},
-            {"id": "letter", "type": "declaration", "name": "投标函", "skill": "skill_02_declaration"},
-            {"id": "authorization", "type": "declaration", "name": "授权书", "skill": "skill_02_declaration"},
-            {"id": "price", "type": "table", "name": "报价表", "skill": "skill_03_table", "table_type": "price"},
-            {"id": "deviation", "type": "table", "name": "偏离表", "skill": "skill_03_table", "table_type": "deviation"},
-            {"id": "response", "type": "response", "name": "点对点应答", "skill": "skill_04_response"},
-            {"id": "technical", "type": "technical", "name": "技术方案", "skill": "skill_05_technical"},
-            {"id": "construction", "type": "technical", "name": "施工组织设计", "skill": "skill_05_technical", "chapter_type": "construction"},
-            {"id": "service", "type": "technical", "name": "售后服务", "skill": "skill_05_technical"},
+            {"id": "cover", "type": "cover", "name": "封面目录", "skill": _skill_id_for("cover", "封面目录")},
+            {"id": "letter", "type": "declaration", "name": "投标函", "skill": _skill_id_for("declaration", "投标函")},
+            {"id": "authorization", "type": "declaration", "name": "授权书", "skill": _skill_id_for("declaration", "授权书")},
+            {"id": "price", "type": "table", "name": "报价表", "skill": _skill_id_for("table", "报价表"), "table_type": "price"},
+            {"id": "deviation", "type": "table", "name": "偏离表", "skill": _skill_id_for("table", "偏离表"), "table_type": "deviation"},
+            {"id": "response", "type": "response", "name": "点对点应答", "skill": _skill_id_for("response", "点对点应答")},
+            {"id": "technical", "type": "technical", "name": "技术方案", "skill": _skill_id_for("technical", "技术方案")},
+            {"id": "construction", "type": "technical", "name": "施工组织设计", "skill": _skill_id_for("construction", "施工组织设计"), "chapter_type": "construction"},
+            {"id": "service", "type": "technical", "name": "售后服务", "skill": _skill_id_for("service", "售后服务")},
         ]
         
         # 根据模板筛选
@@ -442,8 +451,10 @@ class BidGenerationGraph:
         # 调用Skill执行器生成章节
         from ..skill.executor import get_executor
         from ..skill.base import SkillContext
+        from ..skill.loader import SkillRuleLoader
         
         executor = get_executor()
+        rule_loader = SkillRuleLoader()
         
         context = SkillContext(
             project_id=state["project_id"],
@@ -710,7 +721,12 @@ class ChatModifyGraph:
                 },
             )
             
-            result = await executor.execute_skill("skill_05_technical", context)
+            resolved = rule_loader.resolve_skill_for_chapter(
+                str((target_chapter or {}).get("type") or "technical"),
+                str((target_chapter or {}).get("name") or (target_chapter or {}).get("title") or ""),
+                runtime_modes=["chapter_generate", "cover_toc_generate"],
+            )
+            result = await executor.execute_skill(resolved.skill_id if resolved else "skill_08_other", context)
             state["skill_result"] = {
                 "success": result.success,
                 "content": result.content,

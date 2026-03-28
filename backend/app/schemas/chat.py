@@ -78,6 +78,7 @@ class ChatMessageResponse(ChatMessageBase):
     conversation_id: uuid.UUID
     target_section: Optional[str] = None
     applied: bool = False
+    metadata_extra: Optional[dict] = None
     created_at: datetime
 
     class Config:

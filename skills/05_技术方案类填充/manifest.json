@@ -1,0 +1,19 @@
+{
+  "skill_id": "skill_05_technical",
+  "name": "技术方案类填充",
+  "description": "根据评分点、招标要求和材料上下文生成高质量技术方案。",
+  "chapter_types": ["technical", "construction", "organization"],
+  "trigger_keywords": ["定制化开发", "开发方案", "技术方案", "系统方案", "解决方案", "实施方案", "实施计划", "施工组织设计", "施工方案"],
+  "title_patterns": ["技术方案", "系统方案", "解决方案", "实施方案", "实施计划", "施工组织设计", "施工方案", "开发方案", "组织设计"],
+  "recommended_genes": [],
+  "recommended_capsules": [],
+  "semantic_tags": ["technical", "generate"],
+  "skill_type": "TECHNICAL",
+  "fill_method": "GENERATE",
+  "timeout_seconds": 180,
+  "priority": 50,
+  "enable_fallback": true,
+  "fallback_skill_id": "skill_04_response",
+  "runtime_mode": "chapter_generate",
+  "output_mode": "text"
+}

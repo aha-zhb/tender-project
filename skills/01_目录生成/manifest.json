@@ -1,0 +1,18 @@
+{
+  "skill_id": "skill_01_directory",
+  "name": "目录生成",
+  "description": "从投标文件格式章节提取完整多层目录树。",
+  "chapter_types": ["directory"],
+  "trigger_keywords": ["目录", "框架", "结构", "大纲"],
+  "title_patterns": ["目录", "框架", "结构", "大纲", "投标文件格式", "投标文件组成"],
+  "recommended_genes": ["GENE_目录标题严格继承", "GENE_模板严格继承"],
+  "recommended_capsules": ["CAPSULE_目录框架构建"],
+  "semantic_tags": ["directory", "outline"],
+  "skill_type": "ANALYZE",
+  "fill_method": "ANALYZE",
+  "timeout_seconds": 120,
+  "priority": 15,
+  "enable_fallback": false,
+  "runtime_mode": "directory_extract",
+  "output_mode": "json"
+}

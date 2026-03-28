@@ -1,0 +1,33 @@
+{
+  "skill_id": "skill_10_analyze",
+  "name": "招标书解析",
+  "description": "对招标书全文进行结构化解析，输出项目基本信息、关键要求和评分关键信息。",
+  "chapter_types": ["analyze"],
+  "trigger_keywords": ["解析", "招标书解析", "分析", "抽取字段"],
+  "skill_type": "ANALYZE",
+  "fill_method": "ANALYZE",
+  "timeout_seconds": 180,
+  "priority": 5,
+  "enable_fallback": false,
+  "runtime_mode": "analyze_document",
+  "output_mode": "json",
+  "version": "2.0",
+  "inputs": [
+    "document_content",
+    "document_windows",
+    "parse_output_schema",
+    "parse_output_examples"
+  ],
+  "outputs": [
+    "project_name",
+    "budget",
+    "parse_profile",
+    "key_requirements",
+    "scoring_criteria"
+  ],
+  "semantic_tags": [
+    "parse",
+    "schema_constrained",
+    "long_text_windowed"
+  ]
+}

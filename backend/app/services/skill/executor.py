@@ -19,6 +19,7 @@ from .base import (
     SkillType,
     FillMethod,
 )
+from .loader import SkillRuleLoader
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +30,7 @@ class SkillExecutor:
     def __init__(self):
         self.registry = SkillRegistry()
         self._running_tasks: dict[str, asyncio.Task] = {}
+        self._rule_loader = SkillRuleLoader()
     
     async def execute_skill(
         self,
@@ -49,11 +51,21 @@ class SkillExecutor:
         
         # 使用Skill配置的超时或传入的超时
         effective_timeout = timeout or skill.config.timeout_seconds
+        logger.info(
+            f"[skill-executor skill={skill_id}] started: timeout={effective_timeout}s "
+            f"project_id={context.project_id} tender_id={context.tender_id}"
+        )
         
         try:
             result = await asyncio.wait_for(
                 skill.execute(context),
                 timeout=effective_timeout,
+            )
+            logger.info(
+                f"[skill-executor skill={skill_id}] completed: success={result.success} "
+                f"status={getattr(getattr(result, 'status', None), 'value', getattr(result, 'status', None))} "
+                f"duration={getattr(result, 'duration_seconds', 0)} "
+                f"error={getattr(result, 'error_message', '')!r}"
             )
             return result
             
@@ -95,26 +107,11 @@ class SkillExecutor:
     
     def _get_skill_for_chapter(self, chapter_type: str) -> str:
         """根据章节类型获取Skill ID"""
-        mapping = {
-            "cover": "skill_00_cover_toc",
-            "toc": "skill_00_cover_toc",
-            "directory": "skill_00_cover_toc",
-            "declaration": "skill_02_declaration",
-            "letter": "skill_02_declaration",
-            "authorization": "skill_02_declaration",
-            "table": "skill_03_table",
-            "price": "skill_03_table",
-            "deviation": "skill_03_table",
-            "response": "skill_04_response",
-            "technical": "skill_05_technical",
-            "construction": "skill_05_technical",
-            "organization": "skill_05_technical",
-            "service": "skill_06_service",
-            "material": "skill_07_material",
-            "other": "skill_05_technical",
-            "unknown": "skill_05_technical",
-        }
-        return mapping.get(chapter_type, "skill_05_technical")
+        resolved = self._rule_loader.resolve_skill_for_chapter(
+            chapter_type,
+            runtime_modes=["chapter_generate", "cover_toc_generate"],
+        )
+        return resolved.skill_id if resolved else "skill_08_other"
     
     async def execute_batch(
         self,
@@ -201,11 +198,17 @@ class SkillExecutor:
 
 # 全局执行器实例
 _executor: SkillExecutor | None = None
+_skills_initialized = False
 
 
 def get_executor() -> SkillExecutor:
     """获取全局Skill执行器"""
-    global _executor
+    global _executor, _skills_initialized
     if _executor is None:
         _executor = SkillExecutor()
+    if not _skills_initialized or not _executor.registry.get_all():
+        from .implementations import register_all_skills
+
+        register_all_skills()
+        _skills_initialized = True
     return _executor

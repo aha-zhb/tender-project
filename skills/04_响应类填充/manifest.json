@@ -1,0 +1,19 @@
+{
+  "skill_id": "skill_04_response",
+  "name": "响应类填充",
+  "description": "对招标要求逐条响应，建立要求-响应-证据闭环。",
+  "chapter_types": ["response"],
+  "trigger_keywords": ["点对点", "应答书", "应答", "响应表", "需求响应", "技术响应"],
+  "title_patterns": ["响应", "应答", "对照", "偏离", "需求响应", "技术响应"],
+  "recommended_genes": ["GENE_模板严格继承"],
+  "recommended_capsules": [],
+  "semantic_tags": ["response"],
+  "skill_type": "RESPONSE",
+  "fill_method": "POINT_RESPONSE",
+  "timeout_seconds": 120,
+  "priority": 40,
+  "enable_fallback": true,
+  "fallback_skill_id": "skill_05_technical",
+  "runtime_mode": "chapter_generate",
+  "output_mode": "text"
+}

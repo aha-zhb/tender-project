@@ -23,9 +23,10 @@ from .base import (
     SkillStatus,
     SkillType,
 )
-from .loader import SkillRuleLoader
+from .loader import SkillManifest, SkillRuleLoader
 from ..llm.base import LLMMessage
 from ..llm.factory import get_llm_provider
+from ..parse_runtime import load_parse_skill_assets
 
 logger = logging.getLogger(__name__)
 
@@ -119,8 +120,8 @@ def _load_core_rules_text() -> str:
     return "\n\n".join(parts)
 
 
-def _load_skill_rule_text(chapter_type: str) -> str:
-    rule = _rule_loader.load_by_chapter_type(chapter_type)
+def _load_skill_rule_text(chapter_type: str, skill_id: str | None = None) -> str:
+    rule = _rule_loader.load_by_skill_id(skill_id) if skill_id else _rule_loader.load_by_chapter_type(chapter_type)
     if not rule:
         return ""
 
@@ -135,13 +136,19 @@ def _load_skill_rule_text(chapter_type: str) -> str:
     return "\n\n".join(parts)
 
 
-def _compose_prompt(base_prompt: str, context: SkillContext, chapter_type: str) -> str:
+def _compose_prompt(base_prompt: str, context: SkillContext, chapter_type: str, skill_id: str | None = None) -> str:
     context_prompt = (context.extra or {}).get("four_zone_context", "")
     req_text = (context.extra or {}).get("requirements_text", "")
     core_rules = (context.extra or {}).get("core_rules") or _load_core_rules_text()
-    skill_rule_text = _load_skill_rule_text(chapter_type)
+    skill_rule_text = _load_skill_rule_text(chapter_type, skill_id=skill_id)
+    strategy_guidance = (context.extra or {}).get("strategy_guidance", "")
+    execution_profile = (context.extra or {}).get("execution_profile", "")
 
     parts = [base_prompt.strip()]
+    if execution_profile:
+        parts.append("【执行策略】\n" + execution_profile)
+    if strategy_guidance:
+        parts.append("【资产策略指导】\n" + strategy_guidance)
     if context_prompt:
         parts.append("【四区上下文】\n" + context_prompt)
     if req_text:
@@ -152,6 +159,120 @@ def _compose_prompt(base_prompt: str, context: SkillContext, chapter_type: str) 
         parts.append("【核心规则】\n" + core_rules)
     parts.append("仅输出结果正文，不要解释，不要代码块。")
     return "\n\n".join(parts)
+
+
+def _map_skill_type(value: str) -> SkillType:
+    mapping = {
+        "COVER_TOC": SkillType.COVER_TOC,
+        "DECLARATION": SkillType.DECLARATION,
+        "TABLE": SkillType.TABLE,
+        "RESPONSE": SkillType.RESPONSE,
+        "TECHNICAL": SkillType.TECHNICAL,
+        "ANALYZE": SkillType.ANALYZE,
+    }
+    return mapping.get((value or "").upper(), SkillType.TECHNICAL)
+
+
+def _map_fill_method(value: str) -> FillMethod:
+    mapping = {
+        "AUTO_GENERATE": FillMethod.AUTO_GENERATE,
+        "TEMPLATE_ENFORCER": FillMethod.TEMPLATE_ENFORCER,
+        "TEMPLATE_STRUCTURE": FillMethod.TEMPLATE_STRUCTURE,
+        "POINT_RESPONSE": FillMethod.POINT_RESPONSE,
+        "GENERATE": FillMethod.GENERATE,
+        "ANALYZE": FillMethod.ANALYZE,
+        "EXTRACT_STRUCTURE": FillMethod.ANALYZE,
+        "MATERIAL_REFERENCE": FillMethod.GENERATE,
+        "FORMAT_ENFORCE": FillMethod.GENERATE,
+    }
+    return mapping.get((value or "").upper(), FillMethod.GENERATE)
+
+
+def _build_config_from_manifest(manifest: SkillManifest) -> SkillConfig:
+    return SkillConfig(
+        skill_id=manifest.skill_id,
+        skill_name=manifest.name,
+        skill_type=_map_skill_type(manifest.skill_type),
+        fill_method=_map_fill_method(manifest.fill_method),
+        timeout_seconds=manifest.timeout_seconds,
+        enable_fallback=manifest.enable_fallback,
+        fallback_skill_id=manifest.fallback_skill_id,
+        priority=manifest.priority,
+        description=manifest.description,
+    )
+
+
+def _safe_json(value: Any, max_chars: int = 8000) -> str:
+    try:
+        text = json.dumps(value, ensure_ascii=False, indent=2)
+    except Exception:
+        text = str(value)
+    if len(text) > max_chars:
+        text = text[:max_chars].rstrip() + "\n..."
+    return text
+
+
+def _build_generation_payload(context: SkillContext) -> dict[str, Any]:
+    extra = dict(context.extra or {})
+    payload = {
+        "chapter_title": extra.get("chapter_title"),
+        "chapter_type": extra.get("chapter_type"),
+        "table_type": extra.get("table_type"),
+        "tender_info": context.tender_info,
+        "template_content": context.template_content,
+        "requirements_text": extra.get("requirements_text"),
+        "execution_profile": extra.get("execution_profile"),
+        "recommended_genes": extra.get("recommended_genes"),
+        "recommended_capsules": extra.get("recommended_capsules"),
+        "loop_feedback": extra.get("loop_feedback"),
+        "chapter": extra.get("chapter"),
+    }
+    return {k: v for k, v in payload.items() if v not in (None, "", [], {})}
+
+
+class ManifestDrivenGenerationSkill(BaseSkill):
+    """由外部 Skill 资产驱动的章节生成 Skill。"""
+
+    def __init__(self, manifest: SkillManifest):
+        self.manifest = manifest
+        super().__init__(_build_config_from_manifest(manifest))
+
+    async def _pre_check(self, context: SkillContext) -> None:
+        return None
+
+    async def _execute(self, context: SkillContext) -> SkillResult:
+        provider = get_llm_provider()
+        payload = _build_generation_payload(context)
+        base_prompt = (
+            f"你正在执行独立业务技能：{self.manifest.name}\n\n"
+            f"技能描述：{self.manifest.description or self.manifest.name}\n\n"
+            f"请严格依据该 SKILL 资产规则与输入数据完成当前任务。\n"
+            f"输入数据如下（JSON）：\n{_safe_json(payload, max_chars=12000)}"
+        )
+        if self.manifest.output_mode == "json":
+            base_prompt += "\n\n仅输出合法 JSON，不要输出解释、Markdown 或代码块。"
+        prompt = _compose_prompt(
+            base_prompt,
+            context,
+            (context.extra or {}).get("chapter_type") or (self.manifest.chapter_types[0] if self.manifest.chapter_types else "technical"),
+            skill_id=self.skill_id,
+        )
+        response = await provider.chat(
+            messages=[LLMMessage(role="user", content=prompt)],
+            temperature=0.2 if self.manifest.output_mode == "json" else 0.3,
+            max_tokens=2200 if self.manifest.output_mode == "json" else None,
+        )
+        content = response.content
+        if self.manifest.output_mode == "json":
+            content = json.dumps(_extract_json_from_text(response.content), ensure_ascii=False)
+        return SkillResult(
+            success=True,
+            skill_id=self.skill_id,
+            status=SkillStatus.SUCCESS,
+            content=content,
+            tokens_used=_get_usage_tokens(response),
+            metadata={"runtime_mode": self.manifest.runtime_mode, "asset_path": self.manifest.path},
+        )
 
 
 def _normalize_requirements(raw: Any) -> list[str]:
@@ -181,71 +302,23 @@ def _normalize_requirements(raw: Any) -> list[str]:
 class CoverTOCSkill(BaseSkill):
     """封面目录Skill"""
 
-    def __init__(self):
-        super().__init__(
-            SkillConfig(
-                skill_id="skill_00_cover_toc",
-                skill_name="封面目录",
-                skill_type=SkillType.COVER_TOC,
-                fill_method=FillMethod.AUTO_GENERATE,
-                timeout_seconds=60,
-                priority=10,
-                description="自动生成投标书封面和目录",
-            )
-        )
+    def __init__(self, manifest: SkillManifest):
+        self.delegate = ManifestDrivenGenerationSkill(manifest)
+        super().__init__(self.delegate.config)
 
     async def _pre_check(self, context: SkillContext) -> None:
-        if not context.tender_info.get("project_name"):
-            raise ValueError("缺少项目名称")
+        return await self.delegate._pre_check(context)
 
     async def _execute(self, context: SkillContext) -> SkillResult:
-        provider = get_llm_provider()
-        project_info = context.tender_info
-        base_prompt = f"""生成投标书封面和目录。
-
-项目名称：{project_info.get('project_name', '')}
-招标编号：{project_info.get('tender_no', '')}
-投标人：{project_info.get('bidder_name', '')}
-日期：{datetime.now().strftime('%Y年%m月%d日')}
-
-请以JSON输出：
-{{
-  "cover": "封面内容",
-  "toc": ["第一章 ...", "第二章 ..."]
-}}
-"""
-        prompt = _compose_prompt(base_prompt, context, "directory")
-
-        response = await provider.chat(
-            messages=[LLMMessage(role="user", content=prompt)],
-            temperature=0.2,
-        )
-
-        return SkillResult(
-            success=True,
-            skill_id=self.skill_id,
-            status=SkillStatus.SUCCESS,
-            content=response.content,
-            tokens_used=_get_usage_tokens(response),
-            metadata={"type": "cover_toc"},
-        )
+        return await self.delegate._execute(context)
 
 
 class DirectoryStructureSkill(BaseSkill):
     """目录生成 Skill"""
 
-    def __init__(self):
-        super().__init__(
-            SkillConfig(
-                skill_id="skill_01_directory",
-                skill_name="目录生成",
-                skill_type=SkillType.ANALYZE,
-                fill_method=FillMethod.ANALYZE,
-                timeout_seconds=120,
-                priority=15,
-                description="从投标文件格式章节提取多层目录树",
-            )
-        )
+    def __init__(self, manifest: SkillManifest):
+        self.manifest = manifest
+        super().__init__(_build_config_from_manifest(manifest))
 
     async def _pre_check(self, context: SkillContext) -> None:
         if not str((context.extra or {}).get("format_section_text") or "").strip():
@@ -283,7 +356,9 @@ class DirectoryStructureSkill(BaseSkill):
       "level": 1,
       "title": "一、商务文件",
       "node_type": "group",
-      "chapter_type_suggestion": "other"
+      "chapter_type_suggestion": "other",
+      "source_text": "一、商务文件",
+      "anchor_hint": "格式章节中的原文标题"
     }},
     {{
       "node_id": "node_001_001",
@@ -291,7 +366,9 @@ class DirectoryStructureSkill(BaseSkill):
       "level": 2,
       "title": "（一）投标函（第一个信封）",
       "node_type": "leaf",
-      "chapter_type_suggestion": "declaration"
+      "chapter_type_suggestion": "declaration",
+      "source_text": "（一）投标函（第一个信封）",
+      "anchor_hint": "该节点标题后的模板正文紧邻出现"
     }}
   ],
   "validation": {{
@@ -305,17 +382,33 @@ class DirectoryStructureSkill(BaseSkill):
 2) 一级/二级/三级标题都必须尽量 100% 继承原文；
 3) 不要漏掉一级目录标题下的各子项；
 4) 若某节点明显是声明/表格/响应/技术方案/服务/材料，给出 chapter_type_suggestion；
-5) `directory_tree` 里的每个元素只能包含：node_id,parent_id,level,title,node_type,chapter_type_suggestion；
+5) 对每个节点尽量输出 `source_text`，作为该标题在原文中的锚点文本；
+6) `anchor_hint` 用于简短说明该节点在原文中的定位特征，便于后续阶段复用；
+7) `directory_tree` 里的每个元素只能包含：node_id,parent_id,level,title,node_type,chapter_type_suggestion,source_text,anchor_hint；
 6) 不要在 title 中改写原文，不要补充解释，不要输出 markdown，不要输出代码块；
-7) 只输出合法 JSON，禁止尾逗号，禁止注释。
+8) `source_text` 应尽量来自原文，不要改写，不要跨节点拼接；
+9) 只输出合法 JSON，禁止尾逗号，禁止注释。
 """
-        prompt = _compose_prompt(base_prompt, context, "directory")
+        prompt = _compose_prompt(base_prompt, context, "directory", skill_id=self.skill_id)
+        logger.info(
+            f"[{self.skill_id}] provider.chat started: model={provider.model} "
+            f"prompt_length={len(prompt)} format_heading={format_heading!r} "
+            f"directory_listing_length={len(directory_listing_text)} scoring_count={len(scoring)}"
+        )
         response = await provider.chat(
             messages=[LLMMessage(role="user", content=prompt)],
             temperature=0.1,
-            max_tokens=2200,
+            max_tokens=3000,
+        )
+        logger.info(
+            f"[{self.skill_id}] provider.chat returned: finish_reason={response.finish_reason!r} "
+            f"usage={response.usage or {}} content_length={len(response.content or '')}"
         )
         parsed = _extract_json_from_text(response.content)
+        logger.info(
+            f"[{self.skill_id}] json extraction completed: parsed_type={type(parsed).__name__} "
+            f"directory_tree_count={len((parsed or {}).get('directory_tree') or []) if isinstance(parsed, dict) else 0}"
+        )
         if not isinstance(parsed, dict):
             parsed = {"source_location": {}, "directory_tree": [], "validation": {}}
 
@@ -332,367 +425,93 @@ class DirectoryStructureSkill(BaseSkill):
 class DeclarationSkill(BaseSkill):
     """声明类Skill"""
 
-    def __init__(self):
-        super().__init__(
-            SkillConfig(
-                skill_id="skill_02_declaration",
-                skill_name="声明类",
-                skill_type=SkillType.DECLARATION,
-                fill_method=FillMethod.TEMPLATE_ENFORCER,
-                timeout_seconds=60,
-                priority=20,
-                description="生成投标函、授权书等声明类文件",
-            )
-        )
+    def __init__(self, manifest: SkillManifest):
+        self.delegate = ManifestDrivenGenerationSkill(manifest)
+        super().__init__(self.delegate.config)
 
     async def _pre_check(self, context: SkillContext) -> None:
-        if not context.template_content:
-            logger.warning("[%s] 未提供模板，使用默认模板", self.skill_id)
+        return await self.delegate._pre_check(context)
 
     async def _execute(self, context: SkillContext) -> SkillResult:
-        provider = get_llm_provider()
-        project_info = context.tender_info
-        template = context.template_content or self._get_default_template()
-
-        base_prompt = f"""请基于模板生成声明类内容，固定文本必须保持一致，仅替换占位符。
-
-模板：
-{template}
-
-项目信息：
-- 项目名称：{project_info.get('project_name', '')}
-- 招标编号：{project_info.get('tender_no', '')}
-- 投标人：{project_info.get('bidder_name', '')}
-- 招标代理机构：{project_info.get('agency_name', '')}
-"""
-        prompt = _compose_prompt(base_prompt, context, "declaration")
-
-        response = await provider.chat(
-            messages=[LLMMessage(role="user", content=prompt)],
-            temperature=0.1,
-        )
-
-        return SkillResult(
-            success=True,
-            skill_id=self.skill_id,
-            status=SkillStatus.SUCCESS,
-            content=response.content,
-            tokens_used=_get_usage_tokens(response),
-        )
-
-    @staticmethod
-    def _get_default_template() -> str:
-        return """投标函
-
-{{招标人名称}}：
-
-1、我方已仔细研究了{{项目名称}}招标文件的全部内容，愿意以人民币（大写）{{投标总价}}元（小写：{{小写金额}}元）的投标总价按招标文件的要求承包本项目的全部工作。
-2、我方承诺在投标有效期内不修改、撤销投标文件。
-3、如我方中标，将按招标文件要求签约并履约。
-
-投标人：{{投标人名称}}（盖章）
-法定代表人或其委托代理人：{{签字}}（签字或盖章）
-日期：{{日期}}
-"""
+        return await self.delegate._execute(context)
 
 
 class TableSkill(BaseSkill):
     """表格类Skill"""
 
-    def __init__(self):
-        super().__init__(
-            SkillConfig(
-                skill_id="skill_03_table",
-                skill_name="表格类",
-                skill_type=SkillType.TABLE,
-                fill_method=FillMethod.TEMPLATE_STRUCTURE,
-                timeout_seconds=90,
-                priority=30,
-                description="生成报价表、偏离表等表格类内容",
-                enable_fallback=True,
-                fallback_skill_id="skill_05_technical",
-            )
-        )
+    def __init__(self, manifest: SkillManifest):
+        self.delegate = ManifestDrivenGenerationSkill(manifest)
+        super().__init__(self.delegate.config)
 
     async def _pre_check(self, context: SkillContext) -> None:
-        return None
+        return await self.delegate._pre_check(context)
 
     async def _execute(self, context: SkillContext) -> SkillResult:
-        provider = get_llm_provider()
-        table_type = context.extra.get("table_type", "price")
-        project_info = context.tender_info
-        requirements = _normalize_requirements(project_info.get("requirements"))
-
-        if table_type == "deviation":
-            req_text = "\n".join(f"- {r}" for r in requirements[:20])
-            base_prompt = f"""生成技术/商务偏离表。
-
-项目名称：{project_info.get('project_name', '')}
-
-招标要求：
-{req_text or '- 按招标文件要求逐项响应'}
-
-输出Markdown表格：
-| 序号 | 招标要求 | 投标响应 | 偏离情况 | 说明 |
-|------|----------|----------|----------|------|
-
-偏离情况仅可为：无偏离/正偏离/负偏离。
-"""
-        elif table_type == "price":
-            base_prompt = f"""生成投标报价表。
-
-项目名称：{project_info.get('project_name', '')}
-招标编号：{project_info.get('tender_no', '')}
-
-要求：
-1. 分项报价
-2. 税率和税金
-3. 总报价
-4. 金额口径一致（含税或不含税不得混用）
-"""
-        else:
-            table_name = context.extra.get("table_name", "通用表格")
-            base_prompt = f"""生成{table_name}。
-
-项目名称：{project_info.get('project_name', '')}
-请保留表头语义与顺序，缺失数据标记待补充。
-"""
-
-        prompt = _compose_prompt(base_prompt, context, "table")
-        response = await provider.chat(
-            messages=[LLMMessage(role="user", content=prompt)],
-            temperature=0.2,
-        )
-
-        return SkillResult(
-            success=True,
-            skill_id=self.skill_id,
-            status=SkillStatus.SUCCESS,
-            content=response.content,
-            tokens_used=_get_usage_tokens(response),
-            metadata={"table_type": table_type},
-        )
+        return await self.delegate._execute(context)
 
 
 class ResponseSkill(BaseSkill):
     """响应类Skill"""
 
-    def __init__(self):
-        super().__init__(
-            SkillConfig(
-                skill_id="skill_04_response",
-                skill_name="响应类",
-                skill_type=SkillType.RESPONSE,
-                fill_method=FillMethod.POINT_RESPONSE,
-                timeout_seconds=120,
-                priority=40,
-                description="根据招标要求逐条响应",
-                enable_fallback=True,
-                fallback_skill_id="skill_05_technical",
-            )
-        )
+    def __init__(self, manifest: SkillManifest):
+        self.delegate = ManifestDrivenGenerationSkill(manifest)
+        super().__init__(self.delegate.config)
 
     async def _pre_check(self, context: SkillContext) -> None:
-        requirements = _normalize_requirements(context.tender_info.get("requirements"))
-        if not requirements:
-            raise ValueError("缺少招标要求")
+        return await self.delegate._pre_check(context)
 
     async def _execute(self, context: SkillContext) -> SkillResult:
-        provider = get_llm_provider()
-        project_info = context.tender_info
-        requirements = _normalize_requirements(project_info.get("requirements"))
-        req_text = "\n".join(f"{i+1}. {r}" for i, r in enumerate(requirements[:30]))
-
-        base_prompt = f"""请对以下招标要求逐条响应。
-
-项目名称：{project_info.get('project_name', '')}
-
-招标要求：
-{req_text}
-
-每条必须包含：
-1. 招标要求原文
-2. 投标响应
-3. 偏离情况
-4. 佐证或执行路径
-"""
-        prompt = _compose_prompt(base_prompt, context, "response")
-
-        response = await provider.chat(
-            messages=[LLMMessage(role="user", content=prompt)],
-            temperature=0.2,
-        )
-
-        return SkillResult(
-            success=True,
-            skill_id=self.skill_id,
-            status=SkillStatus.SUCCESS,
-            content=response.content,
-            tokens_used=_get_usage_tokens(response),
-        )
+        return await self.delegate._execute(context)
 
 
 class TechnicalSkill(BaseSkill):
     """技术方案类Skill"""
 
-    def __init__(self):
-        super().__init__(
-            SkillConfig(
-                skill_id="skill_05_technical",
-                skill_name="技术方案",
-                skill_type=SkillType.TECHNICAL,
-                fill_method=FillMethod.GENERATE,
-                timeout_seconds=180,
-                priority=50,
-                description="生成技术方案、施工组织设计等内容",
-                enable_fallback=True,
-                fallback_skill_id="skill_04_response",
-            )
-        )
+    def __init__(self, manifest: SkillManifest):
+        self.delegate = ManifestDrivenGenerationSkill(manifest)
+        super().__init__(self.delegate.config)
 
     async def _pre_check(self, context: SkillContext) -> None:
-        return None
+        return await self.delegate._pre_check(context)
 
     async def _execute(self, context: SkillContext) -> SkillResult:
-        provider = get_llm_provider()
-        chapter_type = context.extra.get("chapter_type", "technical")
-        project_info = context.tender_info
-
-        chapter_hint = "技术方案"
-        if chapter_type == "construction":
-            chapter_hint = "施工组织设计"
-        elif chapter_type == "organization":
-            chapter_hint = "项目管理组织结构"
-
-        base_prompt = f"""生成{chapter_hint}章节。
-
-项目名称：{project_info.get('project_name', '')}
-预算：{project_info.get('budget', '')}
-截止日期：{project_info.get('deadline', '')}
-
-要求：
-- 结构化小节输出
-- 内容可执行、可验收
-- 与前文承诺一致
-"""
-        prompt = _compose_prompt(base_prompt, context, "technical")
-
-        response = await provider.chat(
-            messages=[LLMMessage(role="user", content=prompt)],
-            temperature=0.4,
-        )
-
-        return SkillResult(
-            success=True,
-            skill_id=self.skill_id,
-            status=SkillStatus.SUCCESS,
-            content=response.content,
-            tokens_used=_get_usage_tokens(response),
-            metadata={"chapter_type": chapter_type},
-        )
+        return await self.delegate._execute(context)
 
 
 class ServiceSkill(BaseSkill):
     """服务售后类Skill"""
 
-    def __init__(self):
-        super().__init__(
-            SkillConfig(
-                skill_id="skill_06_service",
-                skill_name="服务售后",
-                skill_type=SkillType.TECHNICAL,
-                fill_method=FillMethod.GENERATE,
-                timeout_seconds=120,
-                priority=55,
-                description="生成服务与售后章节",
-                enable_fallback=True,
-                fallback_skill_id="skill_05_technical",
-            )
-        )
+    def __init__(self, manifest: SkillManifest):
+        self.delegate = ManifestDrivenGenerationSkill(manifest)
+        super().__init__(self.delegate.config)
 
     async def _pre_check(self, context: SkillContext) -> None:
-        return None
+        return await self.delegate._pre_check(context)
 
     async def _execute(self, context: SkillContext) -> SkillResult:
-        provider = get_llm_provider()
-        project_info = context.tender_info
-
-        base_prompt = f"""生成服务售后章节。
-
-项目名称：{project_info.get('project_name', '')}
-要求覆盖：服务范围、流程、SLA、保障机制、人员安排。
-响应时间与修复时限需量化。
-"""
-        prompt = _compose_prompt(base_prompt, context, "service")
-        response = await provider.chat(messages=[LLMMessage(role="user", content=prompt)], temperature=0.3)
-
-        return SkillResult(
-            success=True,
-            skill_id=self.skill_id,
-            status=SkillStatus.SUCCESS,
-            content=response.content,
-            tokens_used=_get_usage_tokens(response),
-        )
+        return await self.delegate._execute(context)
 
 
 class MaterialSkill(BaseSkill):
     """材料类Skill"""
 
-    def __init__(self):
-        super().__init__(
-            SkillConfig(
-                skill_id="skill_07_material",
-                skill_name="材料清单",
-                skill_type=SkillType.TECHNICAL,
-                fill_method=FillMethod.GENERATE,
-                timeout_seconds=90,
-                priority=60,
-                description="生成材料清单与补件说明",
-                enable_fallback=True,
-                fallback_skill_id="skill_05_technical",
-            )
-        )
+    def __init__(self, manifest: SkillManifest):
+        self.delegate = ManifestDrivenGenerationSkill(manifest)
+        super().__init__(self.delegate.config)
 
     async def _pre_check(self, context: SkillContext) -> None:
-        return None
+        return await self.delegate._pre_check(context)
 
     async def _execute(self, context: SkillContext) -> SkillResult:
-        provider = get_llm_provider()
-        project_info = context.tender_info
-
-        base_prompt = f"""生成投标材料清单章节。
-
-项目名称：{project_info.get('project_name', '')}
-要求输出每项材料的：名称、类别、是否必需、格式、截止说明、备注。
-缺失项必须标记“待补充”。
-"""
-        prompt = _compose_prompt(base_prompt, context, "material")
-        response = await provider.chat(messages=[LLMMessage(role="user", content=prompt)], temperature=0.2)
-
-        return SkillResult(
-            success=True,
-            skill_id=self.skill_id,
-            status=SkillStatus.SUCCESS,
-            content=response.content,
-            tokens_used=_get_usage_tokens(response),
-        )
+        return await self.delegate._execute(context)
 
 
 class TemplateSlotExtractSkill(BaseSkill):
     """模板与空位抽取 Skill"""
 
-    def __init__(self):
-        super().__init__(
-            SkillConfig(
-                skill_id="skill_11_template_slots",
-                skill_name="模板与空位抽取",
-                skill_type=SkillType.ANALYZE,
-                fill_method=FillMethod.ANALYZE,
-                timeout_seconds=90,
-                priority=18,
-                description="按目录节点继承模板内容并识别空位",
-            )
-        )
+    def __init__(self, manifest: SkillManifest):
+        self.manifest = manifest
+        super().__init__(_build_config_from_manifest(manifest))
 
     async def _pre_check(self, context: SkillContext) -> None:
         if not str((context.extra or {}).get("format_section_text") or "").strip():
@@ -703,20 +522,28 @@ class TemplateSlotExtractSkill(BaseSkill):
     async def _execute(self, context: SkillContext) -> SkillResult:
         provider = get_llm_provider()
         node_window_text = str((context.extra or {}).get("node_window_text") or "").strip()
-        format_section_text = (node_window_text or str((context.extra or {}).get("format_section_text") or ""))[:16000]
+        format_section_text = (node_window_text or str((context.extra or {}).get("format_section_text") or ""))[:7000]
         chapter_node = (context.extra or {}).get("chapter_node") or {}
         chapter_title = str(chapter_node.get("title") or chapter_node.get("chapter") or "")
         chapter_uid = str(chapter_node.get("node_id") or chapter_node.get("chapter_uid") or "")
         chapter_type = str(chapter_node.get("chapter_type_suggestion") or chapter_node.get("type") or "other")
         node_type = str(chapter_node.get("node_type") or "leaf")
+        requirements_text = str((context.extra or {}).get("requirements_text") or "").strip()[:2500]
+        upstream_framework_context = (context.extra or {}).get("upstream_framework_context") or {}
 
-        base_prompt = f"""你要从“投标文件格式”章节中，为指定目录节点抽取模板正文和待填空位。
+        base_prompt = f"""你要从“投标文件格式”章节中，为指定目录节点一次性抽取模板正文、待填空位、待补材料，以及表格类节点的结构保真结果。
 
 目标节点：
 {json.dumps(chapter_node, ensure_ascii=False)}
 
+节点锚点信息：
+{json.dumps(upstream_framework_context, ensure_ascii=False)[:2000]}
+
 该节点对应的正文窗口：
 {format_section_text}
+
+关键要求（可选）：
+{requirements_text}
 
 输出 JSON：
 {{
@@ -726,6 +553,9 @@ class TemplateSlotExtractSkill(BaseSkill):
     "chapter": "{chapter_title}",
     "title": "{chapter_title}",
     "content": "",
+    "table_rows": [],
+    "table_html": "",
+    "visual_fidelity": "high|medium|low",
     "source_span": {{
       "anchor_title": "{chapter_title}",
       "strategy": "skill_template_extract"
@@ -741,6 +571,25 @@ class TemplateSlotExtractSkill(BaseSkill):
       "required": true,
       "description": "模板中的待填写字段"
     }}
+  ],
+  "material_items": [
+    {{
+      "category": "{chapter_title}",
+      "name": "待补材料名称",
+      "description": "材料用途或备注来源",
+      "is_required": true,
+      "material_type": "attachment",
+      "status": "pending",
+      "source_evidence": "原文证据"
+    }}
+  ],
+  "evidence": {{
+    "template_hit": "模板命中依据",
+    "slot_basis": "空位提取依据",
+    "material_basis": "材料提取依据"
+  }},
+  "warnings": [
+    "若有不确定性，在此说明"
   ]
 }}
 
@@ -748,11 +597,20 @@ class TemplateSlotExtractSkill(BaseSkill):
 1) 若该节点是“组节点/父节点”（node_type={node_type}），且本身没有正文模板，可返回空模板与空 slot_list；
 2) 若该节点有明确模板正文，必须尽可能完整继承原文，不要摘要化；
 3) 对声明/表格/响应类节点，优先严格保留模板原文和空位；
-4) 对无明确模板但应创作的叶子节点，可返回空模板，并生成一个 type=llm_generate 的 slot；
-5) 若正文窗口里已经出现了该节点标题后的完整模板，必须优先继承该模板，不要跳到其他节点；
-6) 不要输出解释，只输出 JSON。
+4) 表格类节点除 `content` 外，必须尽量输出 `table_rows`；`table_html` 在过长时可留空，但 `table_rows` 必须尽量完整；
+5) 若窗口内能确定表格字段关系，但无法完全恢复样式，也必须尽量恢复行列结构；
+6) 若备注/注释/附注中出现“应附/须附/扫描件/证明材料/证书/合同/身份证”等要求，必须抽成 `material_items`；
+7) 对无明确模板但应创作的叶子节点，可返回空模板，并生成一个 type=llm_generate 的 slot；
+8) 若正文窗口里已经出现了该节点标题后的完整模板，必须优先继承该模板，不要跳到其他节点；
+9) 若无法确定该节点模板边界，宁可返回空并在 `warnings` 中说明，不要串到其他节点；
+10) 不要输出解释，只输出 JSON。
 """
-        prompt = _compose_prompt(base_prompt, context, chapter_type if chapter_type in {"declaration", "table", "response", "technical", "service", "material"} else "directory")
+        prompt = _compose_prompt(
+            base_prompt,
+            context,
+            chapter_type if chapter_type in {"declaration", "table", "response", "technical", "service", "material"} else "directory",
+            skill_id=self.skill_id,
+        )
         response = await provider.chat(
             messages=[LLMMessage(role="user", content=prompt)],
             temperature=0.1,
@@ -760,7 +618,65 @@ class TemplateSlotExtractSkill(BaseSkill):
         )
         parsed = _extract_json_from_text(response.content)
         if not isinstance(parsed, dict):
-            parsed = {"template_record": None, "slot_list": []}
+            parsed = {}
+
+        should_retry_compact = (
+            getattr(response, "finish_reason", None) == "length"
+            or not parsed
+            or not any(key in parsed for key in ("template_record", "slot_list", "material_items"))
+        )
+        if should_retry_compact:
+            compact_prompt = f"""上一次输出过长或 JSON 不完整。请针对同一节点重新输出更紧凑的 JSON，禁止解释。
+
+目标节点：
+{json.dumps(chapter_node, ensure_ascii=False)}
+
+正文窗口：
+{format_section_text}
+
+紧凑输出要求：
+1) `template_record.content` 尽量完整保留；
+2) 表格类节点优先保证 `table_rows`，`table_html` 可为空字符串；
+3) `slot_list` 只保留必要字段：slot_id, chapter_uid, chapter, label, type, required, description；
+4) `description` 必须简短，不超过 18 个字；
+5) `material_items` 只保留必要字段：category, name, description, is_required, material_type, status, source_evidence；
+6) `warnings` 最多 3 条；
+7) 只输出一个合法 JSON 对象，禁止 markdown，禁止代码块，禁止省略大括号。
+
+输出 JSON 结构：
+{{
+  "template_record": {{
+    "template_id": "template_{chapter_uid}",
+    "chapter_uid": "{chapter_uid}",
+    "chapter": "{chapter_title}",
+    "title": "{chapter_title}",
+    "content": "",
+    "table_rows": [],
+    "table_html": "",
+    "visual_fidelity": "high|medium|low",
+    "source_span": {{
+      "anchor_title": "{chapter_title}",
+      "strategy": "skill_template_extract"
+    }}
+  }},
+  "slot_list": [],
+  "material_items": [],
+  "evidence": {{}},
+  "warnings": []
+}}
+"""
+            compact_response = await provider.chat(
+                messages=[LLMMessage(role="user", content=compact_prompt)],
+                temperature=0,
+                max_tokens=3200,
+            )
+            compact_parsed = _extract_json_from_text(compact_response.content)
+            if isinstance(compact_parsed, dict) and compact_parsed:
+                response = compact_response
+                parsed = compact_parsed
+
+        if not isinstance(parsed, dict) or not parsed:
+            parsed = {"template_record": None, "slot_list": [], "material_items": [], "evidence": {}, "warnings": []}
 
         return SkillResult(
             success=True,
@@ -775,198 +691,93 @@ class TemplateSlotExtractSkill(BaseSkill):
 class AnalyzeSkill(BaseSkill):
     """分析类Skill"""
 
-    def __init__(self):
-        super().__init__(
-            SkillConfig(
-                skill_id="skill_10_analyze",
-                skill_name="分析类",
-                skill_type=SkillType.ANALYZE,
-                fill_method=FillMethod.ANALYZE,
-                timeout_seconds=180,
-                priority=5,
-                description="分析招标书、提取关键信息",
-            )
-        )
+    def __init__(self, manifest: SkillManifest):
+        self.manifest = manifest
+        super().__init__(_build_config_from_manifest(manifest))
 
     async def _pre_check(self, context: SkillContext) -> None:
         if not context.extra.get("document_content"):
             raise ValueError("缺少文档内容")
 
     async def _execute(self, context: SkillContext) -> SkillResult:
-        mode = str((context.extra or {}).get("analyze_mode") or "full_scan")
-        if mode == "targeted_extract":
-            return await self._execute_targeted(context)
         return await self._execute_full_scan(context)
 
     async def _execute_full_scan(self, context: SkillContext) -> SkillResult:
         provider = get_llm_provider()
-        doc_content = str(context.extra.get("document_content", ""))
-        max_length = 8000
-        segments = [doc_content[i : i + max_length] for i in range(0, len(doc_content), max_length)] or [""]
+        assets = load_parse_skill_assets()
+        document_windows = (context.extra or {}).get("document_windows") or {}
+        output_schema = (context.extra or {}).get("parse_output_schema") or assets.output_schema
+        output_examples = (context.extra or {}).get("parse_output_examples") or assets.output_examples
+        head = str(document_windows.get("head") or "")
+        middle = str(document_windows.get("middle") or "")
+        tail = str(document_windows.get("tail") or "")
+        text_length = int(document_windows.get("text_length") or len(str(context.extra.get("document_content", ""))))
 
-        all_results: list[dict] = []
-        for i, segment in enumerate(segments, 1):
-            base_prompt = f"""请分析以下招标书内容并返回JSON。
+        base_prompt = f"""你正在执行正式的 01_parse 解析技能。
 
-部分：{i}/{len(segments)}
-内容：
-{segment}
+任务目标：
+1. 先理解字段语义，再判断证据；
+2. 直接根据招标书文本窗口提取结构化结果；
+3. 严格按 schema 输出完整 JSON；
+4. 严禁虚构。
 
-JSON字段要求：
-{{
-  "project_name": "",
-  "tender_no": "",
-  "budget": null,
-  "timeline": "",
-  "requirements": [],
-  "qualifications": [],
-  "scoring_criteria": [],
-  "keywords": [],
-  "bid_directory_framework": [],
-  "format_templates": [],
-  "slot_list": [],
-  "original_template_fragments": [],
-  "parse_profile": {{
-    "project_basic_info": {{
-      "project_name": {{"value": null, "evidence": null}},
-      "project_no": {{"value": null, "evidence": null}},
-      "project_location": {{"value": null, "evidence": null}},
-      "tender_method": {{"value": null, "evidence": null}},
-      "funding_source_and_status": {{"value": null, "evidence": null}},
-      "bid_open_time": {{"value": null, "evidence": null}},
-      "bid_deadline": {{"value": null, "evidence": null}},
-      "bid_open_location": {{"value": null, "evidence": null}},
-      "bid_submission_location": {{"value": null, "evidence": null}}
-    }},
-    "tender_org_info": {{
-      "tenderer_name": {{"value": null, "evidence": null}},
-      "tenderer_address": {{"value": null, "evidence": null}},
-      "tenderer_contact": {{"value": null, "evidence": null}},
-      "agency_name": {{"value": null, "evidence": null}},
-      "agency_address": {{"value": null, "evidence": null}},
-      "agency_contact": {{"value": null, "evidence": null}},
-      "bid_bond_amount": {{"value": null, "evidence": null}},
-      "agency_fee": {{"value": null, "evidence": null}}
-    }},
-    "registration_info": {{
-      "registration_deadline": {{"value": null, "evidence": null}},
-      "registration_requirements": {{"value": null, "evidence": null}}
-    }},
-    "qualification_and_rejection": {{
-      "bidder_qualification_requirements": [],
-      "deviation_requirements": [],
-      "rejection_conditions": []
-    }},
-    "pricing_and_business_terms": {{
-      "pricing_requirements": [],
-      "business_terms": []
-    }},
-    "bid_document_composition": {{
-      "composition_form": {{"value": null, "evidence": null}},
-      "has_bid_directory_or_chapter_template": {{"value": false, "evidence": null}},
-      "format_chapter_location": {{"value": null, "evidence": null}}
-    }},
-    "evaluation_requirements": {{
-      "scoring_summary": []
-    }},
-    "signature_seal_and_packaging": {{
-      "signature_and_seal_requirements": [],
-      "packaging_and_sealing_requirements": []
-    }}
-  }}
-}}
+文档总长度：
+{text_length}
 
-要求：
-1) 严禁虚构，缺失就填 null/[]；
-2) evidence 字段尽量放原文片段（不超过120字）；
-3) bid_directory_framework 优先继承招标书原目录，不要自拟；
-4) format_templates 尽量保留模板原句。
+文档头部窗口（head）：
+{head}
+
+文档中部窗口（middle）：
+{middle}
+
+文档尾部窗口（tail）：
+{tail}
+
+必须满足的输出 schema（JSON）：
+{_safe_json(output_schema, max_chars=12000)}
+
+输出示例（JSON）：
+{_safe_json(output_examples, max_chars=6000)}
+
+执行规则：
+1) 先依据字段描述理解字段含义，再从 3 个文本窗口中寻找证据；
+2) `project_name`、`bid_deadline`、`has_bid_directory_or_chapter_template`、`format_chapter_location` 是关键字段，若证据较强必须尽量识别；
+3) `has_bid_directory_or_chapter_template` 必须明确返回 true 或 false；
+4) `rejection_conditions` 只能保留带“否决/无效/不予受理/拒绝”后果语义的条件句，禁止收录章节标题、前附表、项目基础信息；
+5) key_requirements 需要去重并按主题分组；
+6) scoring_criteria 只保留可作为后续评分理解依据的内容；
+7) 本阶段不要输出目录、模板、空位、原始模板片段等后续阶段字段；
+8) 仅输出合法 JSON，不要解释，不要 markdown，不要代码块。
 """
-            prompt = _compose_prompt(base_prompt, context, "directory")
-            response = await provider.chat(
-                messages=[LLMMessage(role="user", content=prompt)],
-                temperature=0.2,
-                max_tokens=1200,
-            )
+        prompt = _compose_prompt(base_prompt, context, "directory", skill_id=self.skill_id)
+        logger.info(
+            f"[{self.skill_id}] full_scan started: model={provider.model} prompt_length={len(prompt)} "
+            f"text_length={text_length} head_length={len(head)} middle_length={len(middle)} tail_length={len(tail)}"
+        )
+        response = await provider.chat(
+            messages=[LLMMessage(role="user", content=prompt)],
+            temperature=0.1,
+            max_tokens=4000,
+        )
+        logger.info(
+            f"[{self.skill_id}] full_scan returned: finish_reason={response.finish_reason!r} "
+            f"usage={response.usage or {}} content_length={len(response.content or '')}"
+        )
 
-            try:
-                parsed = _extract_json_from_text(response.content)
-                if isinstance(parsed, dict):
-                    all_results.append(parsed)
-            except Exception:
-                all_results.append({"raw_content": response.content})
-
-        merged = self._merge_results(all_results)
+        merged = _extract_json_from_text(response.content)
+        if not isinstance(merged, dict):
+            merged = {}
+        logger.info(
+            f"[{self.skill_id}] full_scan parsed: top_keys={sorted(list(merged.keys())) if merged else []}"
+        )
 
         return SkillResult(
             success=True,
             skill_id=self.skill_id,
             status=SkillStatus.SUCCESS,
             content=json.dumps(merged, ensure_ascii=False),
-            tokens_used=0,
-            metadata={"segments": len(segments), "type": "tender_analysis"},
-        )
-
-    async def _execute_targeted(self, context: SkillContext) -> SkillResult:
-        """
-        定向补抽模式：由上层路由器指定任务，仅补齐缺失字段，避免全量重算。
-        """
-        provider = get_llm_provider()
-        doc_content = str(context.extra.get("document_content", ""))[:120000]
-        target_tasks = context.extra.get("target_tasks") or []
-        current_profile = context.extra.get("current_profile") or {}
-
-        base_prompt = f"""你是招标文件信息抽取专家。请根据“待补任务”仅返回缺失字段补丁(JSON)。
-
-待补任务：
-{json.dumps(target_tasks, ensure_ascii=False)}
-
-当前已抽取的 parse_profile（可能不完整）：
-{json.dumps(current_profile, ensure_ascii=False)[:12000]}
-
-招标书内容：
-{doc_content}
-
-输出要求（仅JSON，不要解释）：
-{{
-  "parse_profile_patch": {{
-    "project_basic_info": {{}},
-    "tender_org_info": {{}},
-    "registration_info": {{}},
-    "qualification_and_rejection": {{}},
-    "pricing_and_business_terms": {{}},
-    "bid_document_composition": {{}},
-    "evaluation_requirements": {{}},
-    "signature_seal_and_packaging": {{}}
-  }},
-  "requirements": [],
-  "scoring_criteria": []
-}}
-
-规则：
-1) 严禁虚构，缺失字段保持空对象或空数组；
-2) 仅返回补丁字段，不要重写全部；
-3) value/evidence 结构保持一致；
-4) 重点补齐“公告中的递交截止/报名信息”和“投标文件格式章节位置”。
-"""
-        prompt = _compose_prompt(base_prompt, context, "directory")
-        response = await provider.chat(
-            messages=[LLMMessage(role="user", content=prompt)],
-            temperature=0.1,
-            max_tokens=1400,
-        )
-
-        parsed = _extract_json_from_text(response.content)
-        if not isinstance(parsed, dict):
-            parsed = {"parse_profile_patch": {}}
-
-        return SkillResult(
-            success=True,
-            skill_id=self.skill_id,
-            status=SkillStatus.SUCCESS,
-            content=json.dumps(parsed, ensure_ascii=False),
             tokens_used=_get_usage_tokens(response),
-            metadata={"mode": "targeted_extract", "task_count": len(target_tasks)},
+            metadata={"type": "tender_analysis", "windowed": True},
         )
 
     def _merge_results(self, results: list[dict]) -> dict:
@@ -1068,19 +879,31 @@ JSON字段要求：
 
 def register_all_skills() -> None:
     """注册所有Skill到注册中心"""
-
-    skills = [
-        CoverTOCSkill(),
-        DirectoryStructureSkill(),
-        DeclarationSkill(),
-        TableSkill(),
-        ResponseSkill(),
-        TechnicalSkill(),
-        ServiceSkill(),
-        MaterialSkill(),
-        TemplateSlotExtractSkill(),
-        AnalyzeSkill(),
-    ]
+    skills: list[BaseSkill] = []
+    for manifest in _rule_loader.list_manifests():
+        if manifest.runtime_mode == "cover_toc_generate":
+            skills.append(CoverTOCSkill(manifest))
+        elif manifest.runtime_mode == "directory_extract":
+            skills.append(DirectoryStructureSkill(manifest))
+        elif manifest.runtime_mode == "analyze_document":
+            skills.append(AnalyzeSkill(manifest))
+        elif manifest.runtime_mode == "template_slot_extract":
+            skills.append(TemplateSlotExtractSkill(manifest))
+        elif manifest.runtime_mode == "chapter_generate":
+            if manifest.skill_id == "skill_02_declaration":
+                skills.append(DeclarationSkill(manifest))
+            elif manifest.skill_id == "skill_03_table":
+                skills.append(TableSkill(manifest))
+            elif manifest.skill_id == "skill_04_response":
+                skills.append(ResponseSkill(manifest))
+            elif manifest.skill_id == "skill_05_technical":
+                skills.append(TechnicalSkill(manifest))
+            elif manifest.skill_id == "skill_06_service":
+                skills.append(ServiceSkill(manifest))
+            elif manifest.skill_id == "skill_07_material":
+                skills.append(MaterialSkill(manifest))
+            else:
+                skills.append(ManifestDrivenGenerationSkill(manifest))
 
     for skill in skills:
         SkillRegistry.register(skill)

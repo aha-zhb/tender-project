@@ -1,0 +1,9 @@
+{
+  "required_fields": [
+    "basic_project_info.project_name",
+    "basic_project_info.bid_deadline",
+    "bid_document_composition.format_chapter_location",
+    "bid_document_composition.has_bid_directory_or_chapter_template"
+  ],
+  "expected_format_chapter_location_contains": "投标文件格式"
+}

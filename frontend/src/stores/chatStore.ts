@@ -7,6 +7,7 @@ export interface Message {
   content: string
   target_section?: string
   applied: boolean
+  metadata_extra?: Record<string, any>
   created_at: string
 }
 
@@ -23,13 +24,17 @@ interface ChatState {
   messages: Message[]
   isLoading: boolean
   isSending: boolean
+  sendingProjectId: string | null
   error: string | null
 
   fetchConversations: (projectId: string) => Promise<void>
-  fetchMessages: (projectId: string, conversationId: string) => Promise<void>
-  sendMessage: (projectId: string, message: string, targetSection?: string) => Promise<void>
+  fetchMessages: (projectId: string, conversationId: string, silent?: boolean) => Promise<void>
+  sendMessage: (projectId: string, message: string, targetSection?: string, signal?: AbortSignal) => Promise<{ bidUpdated: boolean; conversationId: string | null }>
+  cancelSending: () => void
   setCurrentConversation: (conversation: Conversation | null) => void
 }
+
+let sendAbortController: AbortController | null = null
 
 export const useChatStore = create<ChatState>((set, get) => ({
   conversations: [],
@@ -37,10 +42,11 @@ export const useChatStore = create<ChatState>((set, get) => ({
   messages: [],
   isLoading: false,
   isSending: false,
+  sendingProjectId: null,
   error: null,
 
   fetchConversations: async (projectId: string) => {
-    set({ isLoading: true, error: null })
+    set({ isLoading: true, error: null, conversations: [], currentConversation: null, messages: [] })
     try {
       const response = await chatApi.listConversations(projectId)
       set({ conversations: response.data.items, isLoading: false })
@@ -52,8 +58,12 @@ export const useChatStore = create<ChatState>((set, get) => ({
     }
   },
 
-  fetchMessages: async (projectId: string, conversationId: string) => {
-    set({ isLoading: true, error: null })
+  fetchMessages: async (projectId: string, conversationId: string, silent = false) => {
+    if (!silent) {
+      set({ isLoading: true, error: null })
+    } else {
+      set({ error: null })
+    }
     try {
       const response = await chatApi.getMessages(projectId, conversationId)
       set({ messages: response.data.items, isLoading: false })
@@ -65,9 +75,10 @@ export const useChatStore = create<ChatState>((set, get) => ({
     }
   },
 
-  sendMessage: async (projectId: string, message: string, targetSection?: string) => {
+  sendMessage: async (projectId: string, message: string, targetSection?: string, signal?: AbortSignal) => {
     const { currentConversation, messages } = get()
-    set({ isSending: true, error: null })
+    sendAbortController = signal ? null : new AbortController()
+    set({ isSending: true, sendingProjectId: projectId, error: null })
 
     // 乐观更新：先添加用户消息
     const tempUserMessage: Message = {
@@ -85,10 +96,11 @@ export const useChatStore = create<ChatState>((set, get) => ({
         projectId, 
         message, 
         currentConversation?.id,
-        targetSection
+        targetSection,
+        signal || sendAbortController?.signal
       )
 
-      const { conversation_id, message: assistantMessage } = response.data
+      const { conversation_id, message: assistantMessage, bid_updated } = response.data
 
       // 更新对话ID（如果是新对话）
       if (!currentConversation) {
@@ -98,21 +110,39 @@ export const useChatStore = create<ChatState>((set, get) => ({
       // 添加助手消息
       const newAssistantMessage: Message = {
         ...assistantMessage,
-        created_at: new Date().toISOString(),
+        created_at: assistantMessage.created_at || new Date().toISOString(),
       }
 
       set(state => ({
-        messages: [...state.messages.filter(m => m.id !== tempUserMessage.id), newAssistantMessage],
+        messages: [...state.messages.filter(m => m.id !== tempUserMessage.id), {
+          ...tempUserMessage,
+          id: `user-${Date.now()}`,
+        }, newAssistantMessage],
         isSending: false,
+        sendingProjectId: null,
       }))
+      return { bidUpdated: Boolean(bid_updated), conversationId: conversation_id || null }
     } catch (error: any) {
+      const aborted = error?.code === 'ERR_CANCELED' || error?.name === 'CanceledError'
       // 移除临时用户消息
       set(state => ({
         messages: state.messages.filter(m => m.id !== tempUserMessage.id),
-        error: error.response?.data?.detail || '发送消息失败',
+        error: aborted ? null : error.response?.data?.detail || '发送消息失败',
         isSending: false,
+        sendingProjectId: null,
       }))
+      return { bidUpdated: false, conversationId: currentConversation?.id || null }
+    } finally {
+      sendAbortController = null
     }
+  },
+
+  cancelSending: () => {
+    if (sendAbortController) {
+      sendAbortController.abort()
+      sendAbortController = null
+    }
+    set({ isSending: false, sendingProjectId: null })
   },
 
   setCurrentConversation: (conversation: Conversation | null) => {

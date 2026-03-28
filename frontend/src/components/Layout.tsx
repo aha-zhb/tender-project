@@ -8,6 +8,7 @@ export default function Layout() {
   const location = useLocation()
   const [menuOpen, setMenuOpen] = useState(false)
   const menuRef = useRef<HTMLDivElement>(null)
+  const isProjectWorkspace = location.pathname.startsWith('/project/')
 
   const navItems = [
     { path: '/', icon: Home, label: '首页' },
@@ -27,6 +28,14 @@ export default function Layout() {
   const isActive = (path: string) => {
     if (path === '/') return location.pathname === '/'
     return location.pathname.startsWith(path)
+  }
+
+  if (isProjectWorkspace) {
+    return (
+      <div className="min-h-screen bg-[#f5f7fb]">
+        <Outlet />
+      </div>
+    )
   }
 
   return (

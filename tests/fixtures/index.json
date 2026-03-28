@@ -1,0 +1,137 @@
+{
+  "version": "v1",
+  "last_updated": "2026-03-19",
+  "samples": [
+    {
+      "sample_id": "road_construction_baseline",
+      "enabled": true,
+      "industry": "construction",
+      "document_type": "tender",
+      "source_status": "pending_import",
+      "description": "公路/工程类招标书基线样本，占位索引。后续导入真实文件与阶段期望。 ",
+      "expected_assertions": {
+        "parse": [
+          "must_extract_format_chapter_location",
+          "must_extract_key_deadlines"
+        ],
+        "framework": [
+          "must_have_multilevel_directory",
+          "must_preserve_top_level_titles"
+        ],
+        "template": [
+          "must_preserve_declaration_template",
+          "must_preserve_table_structure"
+        ]
+      }
+    },
+    {
+      "sample_id": "service_procurement_baseline",
+      "enabled": true,
+      "industry": "service",
+      "document_type": "tender",
+      "source_status": "pending_import",
+      "description": "服务类招标书基线样本，占位索引。",
+      "expected_assertions": {
+        "parse": [
+          "must_extract_scoring_requirements"
+        ],
+        "framework": [
+          "must_have_format_directory"
+        ],
+        "template": [
+          "must_preserve_text_template_structure"
+        ]
+      }
+    },
+    {
+      "sample_id": "equipment_procurement_baseline",
+      "enabled": true,
+      "industry": "equipment",
+      "document_type": "tender",
+      "source_status": "pending_import",
+      "description": "设备/货物类招标书基线样本，占位索引。",
+      "expected_assertions": {
+        "parse": [
+          "must_extract_bid_composition_requirements"
+        ],
+        "framework": [
+          "must_have_leaf_nodes"
+        ],
+        "template": [
+          "must_identify_required_materials"
+        ]
+      }
+    },
+    {
+      "sample_id": "sample_road_construction_v22",
+      "enabled": true,
+      "industry": "construction",
+      "document_type": "tender",
+      "source_status": "imported_from_project",
+      "description": "真实工程类招标书样本，来自项目 v22，已固化 baseline 与阶段期望。",
+      "paths": {
+        "meta": "tests/fixtures/sample_road_construction_v22/meta.json",
+        "baseline": "tests/fixtures/sample_road_construction_v22/baseline.json",
+        "expected_parse": "tests/fixtures/sample_road_construction_v22/expected_parse.json",
+        "expected_framework": "tests/fixtures/sample_road_construction_v22/expected_framework.json",
+        "expected_templates": "tests/fixtures/sample_road_construction_v22/expected_templates.json",
+        "expected_generation": "tests/fixtures/sample_road_construction_v22/expected_generation.json"
+      },
+      "expected_assertions": {
+        "parse": [
+          "must_extract_format_chapter_location",
+          "must_extract_key_deadlines"
+        ],
+        "framework": [
+          "must_have_multilevel_directory",
+          "must_preserve_top_level_titles",
+          "must_preserve_required_leaf_titles"
+        ],
+        "template": [
+          "must_preserve_declaration_template",
+          "must_preserve_table_structure"
+        ],
+        "generation": [
+          "must_export_bid_generation_artifacts",
+          "must_have_generation_chapters"
+        ]
+      }
+    },
+    {
+      "sample_id": "sample_road_construction_v19_regression",
+      "enabled": true,
+      "industry": "construction",
+      "document_type": "tender",
+      "source_status": "imported_from_project",
+      "sample_kind": "degraded_success",
+      "description": "真实工程类退化样本，适合做能力提升对照。",
+      "paths": {
+        "meta": "tests/fixtures/sample_road_construction_v19_regression/meta.json",
+        "baseline": "tests/fixtures/sample_road_construction_v19_regression/baseline.json"
+      },
+      "expected_assertions": {
+        "comparison": [
+          "should_be_weaker_than_v22"
+        ]
+      }
+    },
+    {
+      "sample_id": "sample_road_construction_v18_failure",
+      "enabled": true,
+      "industry": "construction",
+      "document_type": "tender",
+      "source_status": "imported_failure_case",
+      "sample_kind": "failure_signature",
+      "description": "真实工程类失败样本，保留旧逻辑失败特征。",
+      "paths": {
+        "meta": "tests/fixtures/sample_road_construction_v18_failure/meta.json",
+        "baseline": "tests/fixtures/sample_road_construction_v18_failure/baseline.json"
+      },
+      "expected_assertions": {
+        "comparison": [
+          "should_keep_failure_signature"
+        ]
+      }
+    }
+  ]
+}

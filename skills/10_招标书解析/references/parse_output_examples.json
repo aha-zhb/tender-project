@@ -1,0 +1,48 @@
+{
+  "full_scan_example": {
+    "project_name": "某工程施工项目",
+    "budget": 12500000,
+    "key_requirements": [
+      {
+        "category": "资格要求",
+        "requirements": [
+          "投标人须具有建筑工程施工总承包二级及以上资质",
+          "项目经理须具备建筑工程专业二级及以上注册建造师资格"
+        ],
+        "priority": 1
+      }
+    ],
+    "scoring_criteria": [
+      {
+        "category": "技术评分",
+        "content": "施工组织设计按完整性、针对性、可实施性评分"
+      }
+    ],
+    "parse_profile": {
+      "project_basic_info": {
+        "project_name": {
+          "value": "某工程施工项目",
+          "evidence": "项目名称：某工程施工项目"
+        },
+        "project_no": {
+          "value": "GC2026-018",
+          "evidence": "招标编号：GC2026-018"
+        },
+        "bid_deadline": {
+          "value": "2026-03-30 09:30",
+          "evidence": "投标截止时间：2026年3月30日9时30分"
+        }
+      },
+      "bid_document_composition": {
+        "has_bid_directory_or_chapter_template": {
+          "value": true,
+          "evidence": "第八章 投标文件格式"
+        },
+        "format_chapter_location": {
+          "value": "第八章 投标文件格式",
+          "evidence": "第八章 投标文件格式"
+        }
+      }
+    }
+  }
+}

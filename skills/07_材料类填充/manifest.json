@@ -1,0 +1,19 @@
+{
+  "skill_id": "skill_07_material",
+  "name": "材料类填充",
+  "description": "按招标书目录与材料库输出材料引用与待补项。",
+  "chapter_types": ["material"],
+  "trigger_keywords": ["资格文件", "资格证明", "证明材料", "营业执照", "资质证书"],
+  "title_patterns": ["资格文件", "资格证明", "证明材料", "营业执照", "资质证书", "组织机构框图", "资格审查资料", "财务", "信誉", "证书", "证明", "材料"],
+  "recommended_genes": ["GENE_模板严格继承"],
+  "recommended_capsules": [],
+  "semantic_tags": ["material", "evidence"],
+  "skill_type": "TECHNICAL",
+  "fill_method": "GENERATE",
+  "timeout_seconds": 90,
+  "priority": 60,
+  "enable_fallback": true,
+  "fallback_skill_id": "skill_05_technical",
+  "runtime_mode": "chapter_generate",
+  "output_mode": "text"
+}
